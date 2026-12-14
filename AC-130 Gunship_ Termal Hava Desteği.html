@@ -1,0 +1,3843 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AC-130 Gunship: Termal Hava Desteği</title>
+  <style>
+    /* Genel sıfırlama ve tam ekran dokunmatik uyumluluğu */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050505;
+      font-family: 'Courier New', Courier, monospace;
+      color: #f0f0f0;
+      touch-action: none;
+    }
+
+    #gameContainer {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Termal ekran tarama çizgileri (Scanlines) ve vinyet katmanı */
+    .crt-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at center, transparent 58%, rgba(0, 0, 0, 0.72) 100%),
+        repeating-linear-gradient(
+          to bottom,
+          rgba(255, 255, 255, 0.025) 0px,
+          rgba(255, 255, 255, 0.025) 1px,
+          rgba(0, 0, 0, 0.14) 2px,
+          rgba(0, 0, 0, 0.14) 4px
+        );
+      z-index: 5;
+    }
+
+    /* Dinamik Isı Vinyeti (Minigun ısındıkça köşelerden kırmızı -> sarı -> beyaz parlama) */
+    #heatVignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 6;
+      opacity: 0;
+      transition: opacity 0.08s linear;
+    }
+
+    /* Üst HUD Bilgi Çubuğu */
+    #topHud {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      z-index: 12;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .hud-box {
+      background: rgba(10, 10, 10, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      padding: 6px 10px;
+      border-radius: 4px;
+      box-shadow: 0 0 12px rgba(0, 0, 0, 0.8);
+      backdrop-filter: blur(2px);
+    }
+
+    .hud-title {
+      font-size: 10px;
+      letter-spacing: 1.4px;
+      color: #b5b5b5;
+      margin-bottom: 2px;
+    }
+
+    .hud-value {
+      font-size: 14px;
+      font-weight: bold;
+      color: #ffffff;
+      text-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+    }
+
+    .hud-sub {
+      font-size: 11px;
+      color: #d4d4d4;
+      margin-top: 2px;
+    }
+
+    .hud-actions {
+      display: flex;
+      gap: 6px;
+      pointer-events: auto;
+      align-items: center;
+    }
+
+    .hud-action-btn {
+      background: rgba(15, 15, 15, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.65);
+      color: #fff;
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: bold;
+      cursor: pointer;
+      border-radius: 4px;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    .hud-action-btn:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    .hud-action-btn:active {
+      transform: scale(0.96);
+    }
+
+    /* Telsiz İletişim Mesaj Kutusu (Üst HUD altında, görüşü kapatmaz) */
+    #radioCommsBox {
+      position: absolute;
+      top: 72px;
+      left: 14px;
+      max-width: 440px;
+      width: calc(100% - 28px);
+      background: rgba(8, 16, 10, 0.86);
+      border: 1px solid rgba(130, 255, 160, 0.65);
+      border-left: 4px solid #88ffaa;
+      padding: 7px 12px;
+      border-radius: 3px;
+      z-index: 14;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      box-shadow: 0 0 16px rgba(100, 255, 140, 0.15);
+    }
+
+    #radioCommsBox.active {
+      opacity: 1;
+      transform: translateY(0);
+      animation: radioFlicker 0.18s infinite alternate;
+    }
+
+    #radioCommsBox.danger {
+      background: rgba(32, 8, 8, 0.9);
+      border-color: rgba(255, 95, 95, 0.85);
+      border-left-color: #ff4444;
+      box-shadow: 0 0 20px rgba(255, 40, 40, 0.35);
+    }
+
+    @keyframes radioFlicker {
+      0% { opacity: 0.94; text-shadow: 0 0 4px rgba(160, 255, 180, 0.5); }
+      100% { opacity: 1; text-shadow: 0 0 7px rgba(220, 255, 230, 0.8); }
+    }
+
+    .radio-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      color: #88ffaa;
+      margin-bottom: 3px;
+    }
+
+    #radioCommsBox.danger .radio-header {
+      color: #ff7777;
+    }
+
+    .radio-text {
+      font-size: 12.5px;
+      font-weight: bold;
+      color: #ebfff0;
+      letter-spacing: 0.4px;
+    }
+
+    #radioCommsBox.danger .radio-text {
+      color: #ffffff;
+    }
+
+    /* Dost Ateşi Kırmızı Uyarı Bandı */
+    #friendlyFireBanner {
+      position: absolute;
+      top: 126px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(185, 15, 15, 0.92);
+      border: 2px solid #ff5555;
+      color: #ffffff;
+      padding: 8px 20px;
+      font-size: 15px;
+      font-weight: bold;
+      letter-spacing: 1.6px;
+      border-radius: 4px;
+      z-index: 22;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      box-shadow: 0 0 25px rgba(255, 0, 0, 0.7);
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    #friendlyFireBanner.active {
+      opacity: 1;
+      animation: pulseAlert 0.35s infinite alternate;
+    }
+
+    @keyframes pulseAlert {
+      from { transform: translateX(-50%) scale(1); }
+      to { transform: translateX(-50%) scale(1.04); }
+    }
+
+    /* Başarım Açıldı Bildirim Kartı (Toast) */
+    #achievementToast {
+      position: absolute;
+      top: 74px;
+      right: 16px;
+      background: rgba(14, 14, 14, 0.94);
+      border: 2px solid #ffffff;
+      color: #ffffff;
+      padding: 10px 14px;
+      border-radius: 5px;
+      z-index: 25;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateX(30px);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      box-shadow: 0 0 20px rgba(255, 255, 255, 0.35);
+      max-width: 270px;
+    }
+
+    #achievementToast.show {
+      opacity: 1;
+      transform: translateX(0);
+    }
+
+    .toast-tag {
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      color: #bbbbbb;
+      margin-bottom: 3px;
+    }
+
+    .toast-title {
+      font-size: 14px;
+      font-weight: bold;
+      color: #ffffff;
+    }
+
+    .toast-desc {
+      font-size: 11px;
+      color: #d0d0d0;
+      margin-top: 2px;
+    }
+
+    /* Hava Desteği Özel Yetenek Butonu */
+    #airSupportContainer {
+      position: absolute;
+      bottom: 175px;
+      left: 22px;
+      z-index: 15;
+    }
+
+    #airSupportBtn {
+      position: relative;
+      width: 148px;
+      height: 52px;
+      background: rgba(14, 14, 14, 0.88);
+      border: 1.5px solid #ffffff;
+      border-radius: 6px;
+      color: #ffffff;
+      font-family: inherit;
+      padding: 6px 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      overflow: hidden;
+      box-shadow: 0 0 14px rgba(255, 255, 255, 0.2);
+      transition: transform 0.1s, border-color 0.15s, background 0.15s;
+    }
+
+    #airSupportBtn.ready {
+      border-color: #ffffff;
+      background: rgba(255, 255, 255, 0.16);
+      box-shadow: 0 0 18px rgba(255, 255, 255, 0.38);
+    }
+
+    #airSupportBtn.cooldown {
+      border-color: rgba(255, 255, 255, 0.35);
+      opacity: 0.82;
+      cursor: not-allowed;
+    }
+
+    #airSupportBtn:active:not(.cooldown) {
+      transform: scale(0.95);
+    }
+
+    .air-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: bold;
+      z-index: 2;
+    }
+
+    .air-sub {
+      font-size: 10px;
+      color: #d6d6d6;
+      z-index: 2;
+      text-align: left;
+    }
+
+    /* Sol Alt Kamera Joystick'i */
+    #joystickZone {
+      position: absolute;
+      bottom: 22px;
+      left: 22px;
+      width: 132px;
+      height: 132px;
+      z-index: 15;
+      touch-action: none;
+    }
+
+    #joystickBase {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: rgba(20, 20, 20, 0.55);
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      position: relative;
+      box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.85);
+    }
+
+    #joystickBase::after {
+      content: "KAMERA";
+      position: absolute;
+      bottom: -18px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      color: rgba(255, 255, 255, 0.65);
+    }
+
+    #joystickKnob {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #ffffff, #9a9a9a);
+      border: 2px solid #111;
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.5);
+      pointer-events: none;
+    }
+
+    /* Sağ Alt Silah Seçimi ve Büyük Ateş Tuşu */
+    #rightControls {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      display: flex;
+      align-items: flex-end;
+      gap: 14px;
+      z-index: 15;
+    }
+
+    #weaponSelector {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .weapon-btn {
+      position: relative;
+      width: 126px;
+      height: 52px;
+      background: rgba(14, 14, 14, 0.84);
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      border-radius: 6px;
+      color: #d8d8d8;
+      padding: 6px 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      overflow: hidden;
+      transition: border-color 0.15s, transform 0.1s, background 0.15s;
+    }
+
+    .weapon-btn.active {
+      border-color: #ffffff;
+      background: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(255, 255, 255, 0.35);
+    }
+
+    .weapon-btn.locked {
+      border-color: rgba(255, 90, 90, 0.8);
+    }
+
+    .weapon-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: bold;
+      z-index: 2;
+    }
+
+    .weapon-key {
+      font-size: 10px;
+      padding: 1px 4px;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      border-radius: 3px;
+    }
+
+    .weapon-status-text {
+      font-size: 10px;
+      color: #bdbdbd;
+      z-index: 2;
+    }
+
+    .weapon-bar-bg {
+      width: 100%;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.15);
+      border-radius: 2px;
+      overflow: hidden;
+      z-index: 2;
+    }
+
+    .weapon-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: #ffffff;
+      transition: width 0.06s linear;
+    }
+
+    .weapon-bar-fill.overheat {
+      background: #ff3b3b;
+    }
+
+    /* Büyük Dokunmatik Ateş Tuşu */
+    #fireButton {
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.28), rgba(40, 40, 40, 0.88));
+      border: 3px solid #ffffff;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 17px;
+      font-weight: bold;
+      letter-spacing: 1.5px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 0 20px rgba(255, 255, 255, 0.25), inset 0 0 15px rgba(255, 255, 255, 0.2);
+      transition: transform 0.06s, background 0.1s;
+      touch-action: none;
+    }
+
+    #fireButton.firing, #fireButton:active {
+      transform: scale(0.93);
+      background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.65), rgba(120, 120, 120, 0.92));
+      box-shadow: 0 0 30px rgba(255, 255, 255, 0.65);
+    }
+
+    #fireButton span {
+      font-size: 10px;
+      font-weight: normal;
+      margin-top: 4px;
+      opacity: 0.8;
+    }
+
+    /* Ekran Ortası Modallar */
+    .modal-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(5, 5, 5, 0.88);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 30;
+      padding: 16px;
+      backdrop-filter: blur(4px);
+      overflow-y: auto;
+    }
+
+    .modal-overlay.hidden {
+      display: none;
+    }
+
+    .modal-card {
+      max-width: 590px;
+      width: 100%;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: #0d0d0d;
+      border: 2px solid #ffffff;
+      border-radius: 6px;
+      padding: 22px;
+      text-align: center;
+      box-shadow: 0 0 35px rgba(255, 255, 255, 0.2);
+    }
+
+    .modal-card h1 {
+      font-size: 22px;
+      letter-spacing: 2px;
+      margin-bottom: 8px;
+      color: #ffffff;
+    }
+
+    .modal-card h2 {
+      font-size: 15px;
+      letter-spacing: 1.5px;
+      margin: 14px 0 8px;
+      color: #ffffff;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.25);
+      padding-bottom: 4px;
+    }
+
+    .modal-card p {
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #cccccc;
+      margin-bottom: 14px;
+    }
+
+    .records-bar {
+      display: flex;
+      justify-content: space-around;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      padding: 9px;
+      border-radius: 4px;
+      margin-bottom: 16px;
+      font-size: 12px;
+    }
+
+    .records-bar strong {
+      color: #ffffff;
+      font-size: 14px;
+      display: block;
+      margin-top: 2px;
+    }
+
+    .mode-select-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .mode-card {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      border-radius: 5px;
+      padding: 12px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .mode-card:hover, .mode-card.selected {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: #ffffff;
+    }
+
+    .mode-card h3 {
+      font-size: 14px;
+      color: #ffffff;
+      margin-bottom: 4px;
+    }
+
+    .mode-card span {
+      font-size: 11px;
+      color: #bbbbbb;
+      display: block;
+      line-height: 1.4;
+    }
+
+    .briefing-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      text-align: left;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      padding: 10px;
+      border-radius: 4px;
+      margin-bottom: 14px;
+      font-size: 11.5px;
+    }
+
+    .briefing-grid div strong {
+      color: #fff;
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    /* Yükseltme Mağazası Listesi */
+    .upgrade-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 16px;
+      text-align: left;
+    }
+
+    .upgrade-item {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 4px;
+      padding: 9px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .upgrade-title {
+      font-size: 12px;
+      font-weight: bold;
+      color: #ffffff;
+    }
+
+    .upgrade-desc {
+      font-size: 10.5px;
+      color: #bbbbbb;
+    }
+
+    .upgrade-buy-btn {
+      background: #ffffff;
+      color: #0a0a0a;
+      border: none;
+      padding: 6px 8px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: bold;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+
+    .upgrade-buy-btn:disabled {
+      background: #3a3a3a;
+      color: #888888;
+      cursor: not-allowed;
+    }
+
+    /* Ayarlar Form Elemanları */
+    .settings-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+      font-size: 13px;
+      text-align: left;
+      gap: 12px;
+    }
+
+    .settings-row input[type="range"] {
+      width: 150px;
+      accent-color: #ffffff;
+      cursor: pointer;
+    }
+
+    .diff-btn-group {
+      display: flex;
+      gap: 6px;
+    }
+
+    .diff-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.4);
+      color: #cccccc;
+      padding: 5px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      border-radius: 3px;
+    }
+
+    .diff-btn.active {
+      background: #ffffff;
+      color: #080808;
+      font-weight: bold;
+    }
+
+    /* Başarımlar Listesi */
+    .achievement-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 16px;
+      text-align: left;
+    }
+
+    .ach-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 12px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .ach-item.unlocked {
+      border-color: #ffffff;
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .ach-badge {
+      font-size: 11px;
+      font-weight: bold;
+      padding: 3px 7px;
+      border-radius: 3px;
+      border: 1px solid rgba(255, 255, 255, 0.5);
+    }
+
+    .btn-row {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .primary-btn {
+      background: #ffffff;
+      color: #080808;
+      border: none;
+      padding: 11px 22px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: bold;
+      letter-spacing: 1.2px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: transform 0.1s, background 0.15s;
+    }
+
+    .primary-btn:hover {
+      background: #e2e2e2;
+    }
+
+    .primary-btn:active {
+      transform: scale(0.97);
+    }
+
+    .secondary-btn {
+      background: rgba(255, 255, 255, 0.1);
+      color: #ffffff;
+      border: 1px solid #ffffff;
+      padding: 11px 18px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .secondary-btn:hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    /* Küçük ekranlar için responsive düzenlemeler */
+    @media (max-width: 680px) {
+      #joystickZone {
+        width: 110px;
+        height: 110px;
+        bottom: 18px;
+        left: 14px;
+      }
+      #joystickKnob {
+        width: 44px;
+        height: 44px;
+      }
+      #airSupportContainer {
+        bottom: 150px;
+        left: 14px;
+      }
+      #airSupportBtn {
+        width: 132px;
+        height: 46px;
+        padding: 4px 8px;
+      }
+      #rightControls {
+        bottom: 16px;
+        right: 14px;
+        gap: 10px;
+      }
+      .weapon-btn {
+        width: 106px;
+        height: 46px;
+        padding: 4px 8px;
+      }
+      #fireButton {
+        width: 92px;
+        height: 92px;
+        font-size: 15px;
+      }
+      .hud-value {
+        font-size: 12.5px;
+      }
+      #radioCommsBox {
+        top: 66px;
+        left: 12px;
+        padding: 5px 9px;
+      }
+      .radio-text {
+        font-size: 11px;
+      }
+      .briefing-grid, .mode-select-grid, .upgrade-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="gameContainer">
+    <canvas id="gameCanvas"></canvas>
+    <div id="heatVignette"></div>
+    <div class="crt-overlay"></div>
+
+    <!-- Üst Termal Telemetri & Durum Göstergeleri -->
+    <div id="topHud">
+      <div class="hud-box">
+        <div class="hud-title" id="hudModeLabel">LEVEL MODU</div>
+        <div class="hud-value" id="hudLevel">LEVEL 1</div>
+        <div class="hud-sub" id="hudEnemies">KALAN DÜŞMAN: 0</div>
+      </div>
+
+      <div class="hud-box">
+        <div class="hud-title">DOST BİRLİKLER & PUAN</div>
+        <div class="hud-value" id="hudFriendlies">DOST BİRİM: 6 / 6</div>
+        <div class="hud-sub" id="hudScore">SKOR: 0</div>
+      </div>
+
+      <div class="hud-box" id="telemetryBox">
+        <div class="hud-title">FLIR WHOT // ZOOM & KONUM</div>
+        <div class="hud-value" id="hudZoom">ZOOM: 1.0x</div>
+        <div class="hud-sub" id="hudCoords">X: 1200 Y: 1320</div>
+      </div>
+
+      <div class="hud-actions">
+        <button class="hud-action-btn" id="zoomOutBtn" title="Uzaklaştır [-]">-</button>
+        <button class="hud-action-btn" id="zoomInBtn" title="Yakınlaştır [+]">+</button>
+        <button class="hud-action-btn" id="pauseBtn" title="Duraklat [ESC]">DURAKLAT</button>
+      </div>
+    </div>
+
+    <!-- Telsiz İletişim Ekranı (Monitör / Telsiz Konuşmaları) -->
+    <div id="radioCommsBox">
+      <div class="radio-header">
+        <span id="radioSender">◉ KARA BİRLİĞİ // TELSİZ-1</span>
+        <span id="radioFreq">CH-04 [ŞİFRELİ]</span>
+      </div>
+      <div class="radio-text" id="radioMessageText">Bize destek lazım, baskı altındayız!</div>
+    </div>
+
+    <!-- Dost Ateşi Kırmızı Uyarı Bandı -->
+    <div id="friendlyFireBanner">⚠ DOST ATEŞİ! DİKKAT ET! (-250 PUAN) ⚠</div>
+
+    <!-- Başarım Açıldı Bildirimi -->
+    <div id="achievementToast">
+      <div class="toast-tag">★ BAŞARIM AÇILDI</div>
+      <div class="toast-title" id="toastTitle">İlk Kan</div>
+      <div class="toast-desc" id="toastDesc">İlk düşmanı öldür.</div>
+    </div>
+
+    <!-- Sol Alt Hava Desteği Özel Yetenek Butonu -->
+    <div id="airSupportContainer">
+      <button id="airSupportBtn" class="ready" title="Dost bölgesine hava saldırısı çağır [H]">
+        <div class="air-top">
+          <span>✈ HAVA DESTEĞİ</span>
+          <span class="weapon-key">H</span>
+        </div>
+        <div class="air-sub" id="airSupportStatus">HAZIR (40s)</div>
+        <div class="weapon-bar-bg">
+          <div class="weapon-bar-fill" id="airSupportBar" style="width: 100%;"></div>
+        </div>
+      </button>
+    </div>
+
+    <!-- Sol Alt Kamera Joystick'i -->
+    <div id="joystickZone">
+      <div id="joystickBase">
+        <div id="joystickKnob"></div>
+      </div>
+    </div>
+
+    <!-- Sağ Alt Silah Seçimi ve Ateş Butonu -->
+    <div id="rightControls">
+      <div id="weaponSelector">
+        <!-- 1: 20mm Minigun -->
+        <button class="weapon-btn active" data-weapon="0" id="btnWep0">
+          <div class="weapon-top">
+            <span>20mm MINIGUN</span>
+            <span class="weapon-key">1</span>
+          </div>
+          <div class="weapon-status-text" id="statusWep0">ISI: %0</div>
+          <div class="weapon-bar-bg">
+            <div class="weapon-bar-fill" id="barWep0"></div>
+          </div>
+        </button>
+
+        <!-- 2: 40mm Top -->
+        <button class="weapon-btn" data-weapon="1" id="btnWep1">
+          <div class="weapon-top">
+            <span>40mm TOP</span>
+            <span class="weapon-key">2</span>
+          </div>
+          <div class="weapon-status-text" id="statusWep1">HAZIR</div>
+          <div class="weapon-bar-bg">
+            <div class="weapon-bar-fill" id="barWep1" style="width: 100%;"></div>
+          </div>
+        </button>
+
+        <!-- 3: 105mm Obüs -->
+        <button class="weapon-btn" data-weapon="2" id="btnWep2">
+          <div class="weapon-top">
+            <span>105mm OBÜS</span>
+            <span class="weapon-key">3</span>
+          </div>
+          <div class="weapon-status-text" id="statusWep2">HAZIR</div>
+          <div class="weapon-bar-bg">
+            <div class="weapon-bar-fill" id="barWep2" style="width: 100%;"></div>
+          </div>
+        </button>
+      </div>
+
+      <button id="fireButton">
+        ATEŞ
+        <span>[BOŞLUK]</span>
+      </button>
+    </div>
+
+    <!-- 1. ANA MENÜ / AÇILIŞ EKRANI -->
+    <div class="modal-overlay" id="mainMenuModal">
+      <div class="modal-card">
+        <h1>AC-130 GUNSHIP // FLIR</h1>
+        <p>
+          Termal kamera sistemiyle yerdeki piyade, makineli tüfek ve sıhhiye ekiplerini koru.
+          Sıcak beyaz parlayan hedefleri tespit et; karargahtaki dost birlikleri vurma!
+        </p>
+
+        <div class="records-bar">
+          <div>EN YÜKSEK SKOR <strong id="menuHighScore">0</strong></div>
+          <div>EN YÜKSEK LEVEL <strong id="menuMaxLevel">1</strong></div>
+          <div>TOPLAM LEŞ <strong id="menuTotalKills">0</strong></div>
+        </div>
+
+        <div class="mode-select-grid">
+          <div class="mode-card selected" id="modeLevelCard" data-mode="level">
+            <h3>▶ LEVEL MODU</h3>
+            <span>Artan piyade, ZPT ve tank dalgaları; level arası brifing ve yükseltme mağazası.</span>
+          </div>
+          <div class="mode-card" id="modeEndlessCard" data-mode="endless">
+            <h3>∞ SONSUZ MOD</h3>
+            <span>Bitmeyen düşman saldırılarına karşı hayatta kalma ve en yüksek skor yarışı.</span>
+          </div>
+        </div>
+
+        <div class="briefing-grid">
+          <div><strong>KAMERA & ZOOM:</strong> Joystick / WASD • İki Parmak / Tekerlek / +/-</div>
+          <div><strong>ATEŞ & SİLAH:</strong> ATEŞ (Boşluk) • 1-2-3 Silah Geçişi</div>
+          <div><strong>HAVA DESTEĞİ [H]:</strong> 40sn dolumlu jet bombardımanı</div>
+          <div><strong>DURAKLAT [ESC]:</strong> Duraklat, telsiz ve ses ayarları</div>
+        </div>
+
+        <div class="btn-row">
+          <button class="primary-btn" id="playGameBtn">OPERASYONU BAŞLAT</button>
+          <button class="secondary-btn" id="openAchievementsBtn">BAŞARIMLAR</button>
+          <button class="secondary-btn" id="openSettingsFromMenuBtn">AYARLAR</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. LEVEL ARASI BRİFİNG & YÜKSELTME EKRANI -->
+    <div class="modal-overlay hidden" id="briefingModal">
+      <div class="modal-card">
+        <h1 id="briefingTitle">LEVEL 1 BRİFİNGİ</h1>
+        <p id="briefingTip">İpucu: 20mm Minigun aşırı ısınmadan önce kısa aralıklarla ateş et.</p>
+
+        <div class="records-bar">
+          <div>HEDEF DÜŞMAN <strong id="briefingEnemyCount">11</strong></div>
+          <div>HARCANABİLİR PUAN <strong id="briefingPoints">0</strong></div>
+          <div>ZORLUK <strong id="briefingDifficulty">NORMAL</strong></div>
+        </div>
+
+        <h2>SİLAH & DESTEK YÜKSELTMELERİ</h2>
+        <div class="upgrade-grid" id="upgradeGrid">
+          <!-- JS tarafından dinamik doldurulur -->
+        </div>
+
+        <div class="btn-row">
+          <button class="primary-btn" id="startLevelFromBriefingBtn">BAŞLA</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. DURAKLATMA (PAUSE) MENÜSÜ -->
+    <div class="modal-overlay hidden" id="pauseModal">
+      <div class="modal-card">
+        <h1>OYUN DURAKLATILDI</h1>
+        <p>Termal kamera sistemleri beklemede. Operasyona devam edebilir veya ayarları düzenleyebilirsin.</p>
+        <div class="btn-row">
+          <button class="primary-btn" id="resumeBtn">DEVAM ET</button>
+          <button class="secondary-btn" id="openSettingsFromPauseBtn">AYARLAR</button>
+          <button class="secondary-btn" id="returnMainMenuBtn">ANA MENÜ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. AYARLAR MENÜSÜ -->
+    <div class="modal-overlay hidden" id="settingsModal">
+      <div class="modal-card">
+        <h1>SİSTEM AYARLARI</h1>
+        <p>Tüm ayarlar tarayıcı hafızasına otomatik olarak kaydedilir.</p>
+
+        <div class="settings-row">
+          <span>Ses & Telsiz Efektleri</span>
+          <button class="diff-btn active" id="settingSoundToggle">AÇIK</button>
+        </div>
+
+        <div class="settings-row">
+          <span>Ses Seviyesi (<span id="settingVolumeLabel">%70</span>)</span>
+          <input type="range" id="settingVolumeSlider" min="0" max="100" value="70" />
+        </div>
+
+        <div class="settings-row">
+          <span>Kamera Hassasiyeti (<span id="settingSensLabel">1.0x</span>)</span>
+          <input type="range" id="settingSensSlider" min="50" max="180" value="100" />
+        </div>
+
+        <div class="settings-row">
+          <span>Zorluk Seviyesi</span>
+          <div class="diff-btn-group">
+            <button class="diff-btn" data-diff="easy">KOLAY</button>
+            <button class="diff-btn active" data-diff="normal">NORMAL</button>
+            <button class="diff-btn" data-diff="hard">ZOR</button>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top: 18px;">
+          <button class="primary-btn" id="closeSettingsBtn">KAYDET VE KAPAT</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. BAŞARIMLAR PANELİ -->
+    <div class="modal-overlay hidden" id="achievementsModal">
+      <div class="modal-card">
+        <h1>OPERASYON BAŞARIMLARI</h1>
+        <p>Görevlerde gösterdiğin üstün başarıların kaydı.</p>
+        <div class="achievement-list" id="achievementList">
+          <!-- JS tarafından doldurulur -->
+        </div>
+        <div class="btn-row">
+          <button class="primary-btn" id="closeAchievementsBtn">KAPAT</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. OYUN BİTTİ EKRANI -->
+    <div class="modal-overlay hidden" id="gameOverModal">
+      <div class="modal-card">
+        <h1 id="gameOverTitle">OYUN BİTTİ</h1>
+        <p id="gameOverDesc">Tüm dost birlikler kaybedildi.</p>
+        <div class="records-bar">
+          <div>FİNAL SKORU <strong id="finalScoreVal">0</strong></div>
+          <div>ULAŞILAN LEVEL <strong id="finalLevelVal">1</strong></div>
+          <div>EN YÜKSEK SKOR <strong id="finalHighVal">0</strong></div>
+        </div>
+        <div class="btn-row">
+          <button class="primary-btn" id="retryGameBtn">TEKRAR DENE</button>
+          <button class="secondary-btn" id="gameOverMenuBtn">ANA MENÜ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * AC-130 GUNSHIP TERMAL HAVA DESTEĞİ OYUNU (TAM SÜRÜM)
+     * - Uçak içi motor uğultusu & Web Audio API telsiz konuşma efektleri
+     * - Çoklu dokunuş destekli Pinch-to-Zoom & fare tekerleği / klavye +/- zoom
+     * - Termal askeri birlik siluetleri (Piyade, Makineli Tüfek Ekibi, Sedye/Yaralı, ZPT/APC, Tank)
+     * - Araç hasar kıvılcım/duman/kopan parça/yanık enkaz efektleri
+     */
+
+    // =========================================================================
+    // 1. YEREL KAYIT (LOCALSTORAGE) YÖNETİMİ
+    // =========================================================================
+    const STORAGE_KEY = 'ac130_gunship_save_v3';
+
+    const DEFAULT_SAVE_DATA = {
+      highScore: 0,
+      maxLevel: 1,
+      totalKills: 0,
+      howitzerKills: 0,
+      airSupportUses: 0,
+      achievements: {
+        first_blood: false,
+        sharpshooter: false,
+        no_friendly_fire: false,
+        air_supremacy: false,
+        howitzer_master: false
+      },
+      settings: {
+        soundEnabled: true,
+        volume: 0.7,
+        sensitivity: 1.0,
+        difficulty: 'normal' // 'easy' | 'normal' | 'hard'
+      }
+    };
+
+    let saveData = loadSaveData();
+
+    function loadSaveData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return JSON.parse(JSON.stringify(DEFAULT_SAVE_DATA));
+        const parsed = JSON.parse(raw);
+        return {
+          ...DEFAULT_SAVE_DATA,
+          ...parsed,
+          achievements: { ...DEFAULT_SAVE_DATA.achievements, ...(parsed.achievements || {}) },
+          settings: { ...DEFAULT_SAVE_DATA.settings, ...(parsed.settings || {}) }
+        };
+      } catch (e) {
+        return JSON.parse(JSON.stringify(DEFAULT_SAVE_DATA));
+      }
+    }
+
+    function persistSaveData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saveData));
+      } catch (e) {
+        // Depolama kısıtlı ise sessizce geç
+      }
+    }
+
+    // =========================================================================
+    // 2. WEB AUDIO API SES MOTORU (UÇAK MOTORU, TELSİZ CIZIRTISI & SİLAHLAR)
+    // =========================================================================
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.engineOsc1 = null;
+        this.engineOsc2 = null;
+        this.engineGain = null;
+        this.engineRunning = false;
+      }
+
+      init() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            this.ctx = new AudioCtx();
+          }
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+        this.startEngineHum();
+      }
+
+      getGain(baseGain) {
+        if (!saveData.settings.soundEnabled) return 0;
+        return baseGain * saveData.settings.volume;
+      }
+
+      // Sürekli düşük frekanslı AC-130 turboprop motor uğultusu (loop)
+      startEngineHum() {
+        if (!this.ctx || this.engineRunning) return;
+        this.engineRunning = true;
+
+        const now = this.ctx.currentTime;
+        this.engineOsc1 = this.ctx.createOscillator();
+        this.engineOsc2 = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        this.engineGain = this.ctx.createGain();
+
+        // 4 pervaneli uçak motoru harmonikleri (46 Hz ve 92 Hz)
+        this.engineOsc1.type = 'sawtooth';
+        this.engineOsc1.frequency.setValueAtTime(46, now);
+
+        this.engineOsc2.type = 'triangle';
+        this.engineOsc2.frequency.setValueAtTime(92.5, now);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(115, now);
+
+        this.engineGain.gain.setValueAtTime(0, now);
+
+        this.engineOsc1.connect(filter);
+        this.engineOsc2.connect(filter);
+        filter.connect(this.engineGain);
+        this.engineGain.connect(this.ctx.destination);
+
+        this.engineOsc1.start(now);
+        this.engineOsc2.start(now);
+        this.updateEngineHumVolume(false);
+      }
+
+      // Oyun aktifken motor uğultusunu hafifçe duyur, duraklatınca kıs
+      updateEngineHumVolume(isActiveCombat) {
+        if (!this.ctx || !this.engineGain) return;
+        const targetVol = isActiveCombat ? this.getGain(0.055) : this.getGain(0.015);
+        this.engineGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.25);
+      }
+
+      // Telsiz konuşma efekti: Statik cızırtı + sentezlenmiş telsiz tonu/squelch bip'i
+      playRadioChatter(isUrgent = false) {
+        const vol = this.getGain(isUrgent ? 0.16 : 0.11);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        // 1. Açılış squelch bip sesi
+        const beepOsc = this.ctx.createOscillator();
+        const beepGain = this.ctx.createGain();
+        beepOsc.type = 'sine';
+        beepOsc.frequency.setValueAtTime(isUrgent ? 1320 : 1040, now);
+        beepOsc.frequency.setValueAtTime(isUrgent ? 980 : 1180, now + 0.045);
+
+        beepGain.gain.setValueAtTime(vol * 0.7, now);
+        beepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+        beepOsc.connect(beepGain);
+        beepGain.connect(this.ctx.destination);
+        beepOsc.start(now);
+        beepOsc.stop(now + 0.095);
+
+        // 2. Modüle edilmiş telsiz cızırtısı ve insan sesi ritmi
+        const duration = 0.48;
+        const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          const t = i / this.ctx.sampleRate;
+          // Hece vurgusu simülasyonu
+          const syllableMod = 0.5 + 0.5 * Math.sin(t * 26) * Math.cos(t * 11);
+          data[i] = (Math.random() * 2 - 1) * syllableMod;
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const bandpass = this.ctx.createBiquadFilter();
+        bandpass.type = 'bandpass';
+        bandpass.frequency.setValueAtTime(1650, now);
+        bandpass.Q.value = 3.2;
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+        nGain.gain.linearRampToValueAtTime(vol * 0.65, now + 0.06);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        noise.connect(bandpass);
+        bandpass.connect(nGain);
+        nGain.connect(this.ctx.destination);
+        noise.start(now + 0.04);
+
+        // 3. Kapanış telsiz mandal tıkı
+        const endOsc = this.ctx.createOscillator();
+        const endGain = this.ctx.createGain();
+        endOsc.type = 'triangle';
+        endOsc.frequency.setValueAtTime(680, now + duration);
+        endGain.gain.setValueAtTime(vol * 0.5, now + duration);
+        endGain.gain.exponentialRampToValueAtTime(0.001, now + duration + 0.04);
+        endOsc.connect(endGain);
+        endGain.connect(this.ctx.destination);
+        endOsc.start(now + duration);
+        endOsc.stop(now + duration + 0.045);
+      }
+
+      // 20mm Minigun: Keskin, hızlı mekanik "brrrt" darbesi
+      play20mm() {
+        const vol = this.getGain(0.15);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(195 + Math.random() * 35, now);
+        osc.frequency.exponentialRampToValueAtTime(52, now + 0.055);
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.065);
+      }
+
+      // 40mm Top: Tok, orta frekanslı patlama sesi
+      play40mm() {
+        const vol = this.getGain(0.3);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(135, now);
+        osc.frequency.exponentialRampToValueAtTime(30, now + 0.24);
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.27);
+      }
+
+      // 105mm Obüs: Derin, güçlü top sesi + uzun gürültü patlaması
+      play105mm() {
+        const vol = this.getGain(0.46);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(92, now);
+        osc.frequency.exponentialRampToValueAtTime(16, now + 0.85);
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.92);
+
+        const duration = 0.75;
+        const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.22));
+        }
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(420, now);
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(vol * 0.75, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        noise.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(this.ctx.destination);
+        noise.start(now);
+      }
+
+      // Düşman ölümü / Araç patlaması
+      playEnemyDeath(isVehicle = false) {
+        const vol = this.getGain(isVehicle ? 0.26 : 0.14);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = isVehicle ? 'sawtooth' : 'sine';
+        osc.frequency.setValueAtTime(isVehicle ? 115 : 150, now);
+        osc.frequency.exponentialRampToValueAtTime(24, now + (isVehicle ? 0.34 : 0.14));
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + (isVehicle ? 0.36 : 0.15));
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + (isVehicle ? 0.38 : 0.16));
+      }
+
+      // Hava Desteği: Jet geçiş whoosh sesi
+      playJetFlyby() {
+        const vol = this.getGain(0.32);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const duration = 1.6;
+
+        const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          const env = Math.sin((i / bufferSize) * Math.PI);
+          data[i] = (Math.random() * 2 - 1) * env;
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = 2.2;
+        filter.frequency.setValueAtTime(280, now);
+        filter.frequency.exponentialRampToValueAtTime(1250, now + duration * 0.45);
+        filter.frequency.exponentialRampToValueAtTime(220, now + duration);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.01, now);
+        gain.gain.linearRampToValueAtTime(vol, now + duration * 0.45);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        noise.start(now);
+      }
+
+      // Silah değiştirme: Kısa mekanik tık sesi
+      playSwitch() {
+        const vol = this.getGain(0.14);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(760, now);
+        osc.frequency.exponentialRampToValueAtTime(340, now + 0.045);
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.055);
+      }
+
+      // Aşırı ısınma uyarısı
+      playOverheat() {
+        const vol = this.getGain(0.16);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(840, now);
+        osc.frequency.linearRampToValueAtTime(390, now + 0.32);
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.35);
+      }
+
+      // Dost ateşi uyarısı: Keskin uyarı bip'i
+      playFriendlyWarning() {
+        const vol = this.getGain(0.24);
+        if (vol <= 0 || !this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.setValueAtTime(440, now + 0.11);
+
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      }
+    }
+
+    // =========================================================================
+    // 3. SABİTLER, BAŞARIMLAR VE TELSİZ SİSTEMİ
+    // =========================================================================
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const sound = new SoundEngine();
+
+    const WORLD_WIDTH = 2400;
+    const WORLD_HEIGHT = 2400;
+
+    // Zoom sınırları (0.5x - 3.0x)
+    const MIN_ZOOM = 0.5;
+    const MAX_ZOOM = 3.0;
+
+    const ACHIEVEMENTS_META = [
+      { id: 'first_blood', title: 'İlk Kan', desc: 'İlk düşmanı öldür.' },
+      { id: 'sharpshooter', title: 'Keskin Nişancı', desc: 'Toplam 100 düşman öldür.' },
+      { id: 'no_friendly_fire', title: 'Dost Katili Değil', desc: 'Hiç dost askeri vurmadan bir level tamamla.' },
+      { id: 'air_supremacy', title: 'Hava Hakimiyeti', desc: 'Hava desteğini 5 kez kullan.' },
+      { id: 'howitzer_master', title: 'Obüs Ustası', desc: '105mm Obüs ile 20 düşman öldür.' }
+    ];
+
+    const DIFFICULTY_CONFIG = {
+      easy: { label: 'KOLAY', hpMult: 0.78, speedMult: 0.85, spawnMult: 0.8 },
+      normal: { label: 'NORMAL', hpMult: 1.0, speedMult: 1.0, spawnMult: 1.0 },
+      hard: { label: 'ZOR', hpMult: 1.32, speedMult: 1.18, spawnMult: 1.25 }
+    };
+
+    const TACTICAL_TIPS = [
+      '20mm Minigun ısındıkça ekran köşeleri kırmızıdan sarıya ve beyaza döner. Kilitlenmeden soğumaya bırak!',
+      'İki parmağınla veya fare tekerleğiyle yakınlaştırma (Zoom) yaparak düşman piyadelerini nokta atışıyla vurabilirsin.',
+      'Düşman tankları ve ZPT araçları 105mm Obüs ve 40mm Topa karşı hassastır; imha edildiklerinde enkaz bırakırlar.',
+      'Dost birlikler arasındaki Sedye/Sıhhiye ekibini korursan her level sonunda ekstra bonus puan kazanırsın!',
+      'Dost birlikler kuşatıldığında [H] veya Hava Desteği butonunu kullan; jet bombaları dostlara zarar vermez.'
+    ];
+
+    const AMBIENT_RADIO_MESSAGES = [
+      { sender: 'KARTAL-1 // PİLOT', msg: 'İrtifa 12.000 feet sabit. FLIR sensörleri aktif, atış serbest.' },
+      { sender: 'KARA BİRLİĞİ // TİM-2', msg: 'Mevzilerimizi tutuyoruz, gökyüzündeki gözümüz sizsiniz AC-130!' },
+      { sender: 'SİLAH SUBAYI // FCO', msg: 'Termal görüş net. Sıcak motor izlerine dikkat edin.' },
+      { sender: 'SIHHİYE EKİBİ // BRAVO', msg: 'Yaralı tahliyesi sürüyor, çevre güvenliğini koruyun!' }
+    ];
+
+    const WEAPONS = [
+      {
+        id: 0,
+        name: '20mm MINIGUN',
+        damage: 16,
+        splashRadius: 26,
+        fireInterval: 0.075,
+        heatPerShot: 2.35,
+        coolRate: 22,
+        overheatCoolRate: 17,
+        recoil: 3.2
+      },
+      {
+        id: 1,
+        name: '40mm TOP',
+        damage: 80,
+        splashRadius: 74,
+        fireInterval: 0.42,
+        recoil: 10
+      },
+      {
+        id: 2,
+        name: '105mm OBÜS',
+        damage: 350,
+        splashRadius: 190,
+        fireInterval: 20.0,
+        recoil: 26
+      }
+    ];
+
+    const gameState = {
+      mode: 'level',
+      running: false,
+      paused: true,
+      level: 1,
+      score: 0,
+      friendlyFireInCurrentLevel: false,
+      upgrades: {
+        minigunCooling: 0,
+        howitzerReload: 0,
+        weaponDamage: 0,
+        airSupportReload: 0
+      },
+      camera: {
+        x: WORLD_WIDTH / 2,
+        y: 1320,
+        targetX: WORLD_WIDTH / 2,
+        targetY: 1320,
+        zoom: 1.0,
+        targetZoom: 1.0,
+        baseSpeed: 560,
+        shake: 0
+      },
+      crosshairRecoil: 0,
+      muzzleFlash: 0,
+      activeWeapon: 0,
+      weaponSwitchTimer: 0,
+      weaponSwitchDuration: 0.5,
+      minigunHeat: 0,
+      minigunOverheated: false,
+      weaponFireTimer: 0,
+      howitzer105Timer: 0,
+      airSupportCooldown: 0,
+      isFiring: false,
+      keys: {},
+      joystick: { active: false, dx: 0, dy: 0 },
+      enemiesToSpawn: 0,
+      spawnTimer: 0,
+      endlessWaveTimer: 0,
+      friendlyFireBannerTimer: 0,
+      toastTimer: 0,
+      // Telsiz sistemi zamanlayıcıları
+      radioTimer: 0,
+      ambientRadioCooldown: 14,
+      armorWarnedThisWave: false,
+      underAttackRadioCooldown: 0
+    };
+
+    // Varlık dizileri
+    let friendlies = [];
+    let enemies = [];
+    let projectiles = [];
+    let explosions = [];
+    let particles = [];
+    let smokeParticles = [];
+    let debrisPieces = [];
+    let scorchMarks = [];
+    let airSupportJets = [];
+    let airSupportBombs = [];
+
+    const terrain = { roads: [], buildings: [], trees: [] };
+
+    // Telsiz Mesajı Tetikleyici
+    function triggerRadioMessage(sender, text, isUrgent = false, playAudio = true) {
+      const box = document.getElementById('radioCommsBox');
+      document.getElementById('radioSender').textContent = `◉ ${sender}`;
+      document.getElementById('radioMessageText').textContent = `"${text}"`;
+
+      box.classList.toggle('danger', isUrgent);
+      box.classList.add('active');
+      gameState.radioTimer = isUrgent ? 4.4 : 4.2;
+
+      if (playAudio && gameState.running && !gameState.paused) {
+        sound.playRadioChatter(isUrgent);
+      }
+    }
+
+    // =========================================================================
+    // 4. RESPONSIVE CANVAS BOYUTLANDIRMA
+    // =========================================================================
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // =========================================================================
+    // 5. BAŞARIM SİSTEMİ
+    // =========================================================================
+    function unlockAchievement(id) {
+      if (saveData.achievements[id]) return;
+      saveData.achievements[id] = true;
+      persistSaveData();
+
+      const meta = ACHIEVEMENTS_META.find((a) => a.id === id);
+      if (meta) {
+        document.getElementById('toastTitle').textContent = meta.title;
+        document.getElementById('toastDesc').textContent = meta.desc;
+        const toast = document.getElementById('achievementToast');
+        toast.classList.add('show');
+        gameState.toastTimer = 3.6;
+      }
+      renderAchievementsList();
+    }
+
+    function renderAchievementsList() {
+      const container = document.getElementById('achievementList');
+      container.innerHTML = '';
+      for (const meta of ACHIEVEMENTS_META) {
+        const isUnlocked = !!saveData.achievements[meta.id];
+        const div = document.createElement('div');
+        div.className = `ach-item ${isUnlocked ? 'unlocked' : ''}`;
+        div.innerHTML = `
+          <div>
+            <div style="font-weight:bold; font-size:13px; color:#fff;">${meta.title}</div>
+            <div style="font-size:11px; color:#bbb;">${meta.desc}</div>
+          </div>
+          <div class="ach-badge">${isUnlocked ? 'AÇILDI ✓' : 'KİLİTLİ'}</div>
+        `;
+        container.appendChild(div);
+      }
+    }
+
+    // =========================================================================
+    // 6. TERMAL ARAZİ, ASKERİ DOST BİRLİKLER VE ZIRHLI DÜŞMAN ARAÇLARI
+    // =========================================================================
+    function generateTerrain() {
+      terrain.roads = [
+        { x1: 0, y1: 1480, x2: WORLD_WIDTH, y2: 1480, width: 68 },
+        { x1: 1200, y1: 0, x2: 1200, y2: WORLD_HEIGHT, width: 64 },
+        { x1: 250, y1: 300, x2: 1950, y2: 2100, width: 42 },
+        { x1: 2100, y1: 220, x2: 520, y2: 1850, width: 38 }
+      ];
+
+      terrain.buildings = [
+        { x: 1060, y: 1560, w: 95, h: 65 },
+        { x: 1255, y: 1550, w: 110, h: 70 },
+        { x: 1145, y: 1710, w: 120, h: 60 }
+      ];
+
+      for (let i = 0; i < 42; i++) {
+        const bx = 140 + (i * 397) % (WORLD_WIDTH - 280);
+        const by = 140 + ((i * 613) % (WORLD_HEIGHT - 280));
+        if (Math.hypot(bx - 1200, by - 1600) < 260) continue;
+        terrain.buildings.push({
+          x: bx,
+          y: by,
+          w: 55 + (i % 4) * 28,
+          h: 45 + ((i + 2) % 3) * 26
+        });
+      }
+
+      terrain.trees = [];
+      for (let i = 0; i < 160; i++) {
+        const tx = 80 + ((i * 521) % (WORLD_WIDTH - 160));
+        const ty = 80 + ((i * 887) % (WORLD_HEIGHT - 160));
+        if (Math.hypot(tx - 1200, ty - 1600) < 220) continue;
+        terrain.trees.push({
+          x: tx,
+          y: ty,
+          r: 14 + (i % 5) * 6
+        });
+      }
+    }
+
+    /**
+     * Dost birlikleri 3 farklı askeri rolde oluşturur:
+     * - infantry: Hareketli piyade askeri (kask, tüfek, siper alma)
+     * - mg_team: Yerde mevzilenmiş ağır makineli tüfek ekibi
+     * - medic_stretcher: Yaralı taşıyan sedye ekibi (korunması level sonu bonus verir)
+     */
+    function initFriendlies() {
+      friendlies = [];
+      const centerX = WORLD_WIDTH / 2;
+      const centerY = 1600;
+
+      const squadConfigs = [
+        { role: 'infantry', angle: -Math.PI * 0.78, dist: 128, hp: 100, radius: 13 },
+        { role: 'mg_team', angle: -Math.PI * 0.5, dist: 115, hp: 130, radius: 16 },
+        { role: 'infantry', angle: -Math.PI * 0.22, dist: 128, hp: 100, radius: 13 },
+        { role: 'infantry', angle: Math.PI * 0.18, dist: 115, hp: 100, radius: 13 },
+        { role: 'medic_stretcher', angle: Math.PI * 0.5, dist: 92, hp: 110, radius: 17 },
+        { role: 'infantry', angle: Math.PI * 0.82, dist: 115, hp: 100, radius: 13 }
+      ];
+
+      squadConfigs.forEach((cfg, idx) => {
+        const homeX = centerX + Math.cos(cfg.angle) * cfg.dist;
+        const homeY = centerY + Math.sin(cfg.angle) * (cfg.dist * 0.72);
+        friendlies.push({
+          id: idx + 1,
+          role: cfg.role,
+          x: homeX,
+          y: homeY,
+          homeX,
+          homeY,
+          hp: cfg.hp,
+          maxHp: cfg.hp,
+          radius: cfg.radius,
+          alive: true,
+          hitFlash: 0,
+          facingAngle: -Math.PI / 2,
+          animPhase: idx * 1.3,
+          muzzleTimer: 0
+        });
+      });
+    }
+
+    /**
+     * Düşman birlikleri 3 farklı askeri sınıfta oluşturur:
+     * - infantry (small): Koşan, tüfekli piyade silueti
+     * - apc (medium): Zırhlı Personel Taşıyıcı (tekerlekli, döner taretli, sıcak motorlu)
+     * - tank (large): Ağır Muharebe Tankı (çift paletli, uzun namlulu, çok dayanıklı)
+     */
+    function spawnEnemyForLevel(level) {
+      const side = Math.random();
+      let x, y;
+      if (side < 0.6) {
+        x = 220 + Math.random() * (WORLD_WIDTH - 440);
+        y = 110 + Math.random() * 140;
+      } else if (side < 0.8) {
+        x = 110 + Math.random() * 140;
+        y = 180 + Math.random() * 750;
+      } else {
+        x = WORLD_WIDTH - (110 + Math.random() * 140);
+        y = 180 + Math.random() * 750;
+      }
+
+      const roll = Math.random();
+      let type = 'apc';
+      if (roll < 0.45) type = 'infantry';
+      else if (roll < 0.82 || level === 1) type = 'apc';
+      else type = 'tank';
+
+      const diff = DIFFICULTY_CONFIG[saveData.settings.difficulty] || DIFFICULTY_CONFIG.normal;
+      const hpScale = (1 + (level - 1) * 0.22) * diff.hpMult;
+      const speedScale = (1 + (level - 1) * 0.06) * diff.speedMult;
+
+      let config;
+      if (type === 'infantry') {
+        config = { hp: Math.round(35 * hpScale), speed: 76 * speedScale, radius: 10, damage: 9, score: 100 };
+      } else if (type === 'apc') {
+        config = { hp: Math.round(95 * hpScale), speed: 46 * speedScale, radius: 17, damage: 17, score: 220 };
+      } else {
+        config = { hp: Math.round(280 * hpScale), speed: 26 * speedScale, radius: 25, damage: 36, score: 480 };
+      }
+
+      // Zırhlı araç ilk kez sahaya çıktığında telsiz uyarısı ver
+      if ((type === 'apc' || type === 'tank') && !gameState.armorWarnedThisWave) {
+        gameState.armorWarnedThisWave = true;
+        triggerRadioMessage(
+          'GÖZCÜ TİMİ // ALPHA',
+          'Düşman zırhlısı yaklaşıyor, 105mm hazır olsun!',
+          false,
+          true
+        );
+      }
+
+      enemies.push({
+        type,
+        x,
+        y,
+        angle: Math.PI / 2,
+        turretAngle: Math.PI / 2,
+        hp: config.hp,
+        maxHp: config.hp,
+        speed: config.speed,
+        radius: config.radius,
+        damage: config.damage,
+        score: config.score,
+        hitFlash: 0,
+        attackCooldown: 0,
+        animPhase: Math.random() * 6.28,
+        smokeTimer: 0
+      });
+    }
+
+    // =========================================================================
+    // 7. YENİ OYUN, BRİFİNG VE YÜKSELTME MAĞAZASI YÖNETİMİ
+    // =========================================================================
+    function getHowitzerMaxCooldown() {
+      return Math.max(8, WEAPONS[2].fireInterval - gameState.upgrades.howitzerReload * 2.5);
+    }
+
+    function getAirSupportMaxCooldown() {
+      return Math.max(18, 40 - gameState.upgrades.airSupportReload * 5);
+    }
+
+    function getDamageMultiplier() {
+      return 1 + gameState.upgrades.weaponDamage * 0.15;
+    }
+
+    function getMinigunCoolingMultiplier() {
+      return 1 + gameState.upgrades.minigunCooling * 0.22;
+    }
+
+    function startNewSession(selectedMode) {
+      gameState.mode = selectedMode;
+      gameState.level = 1;
+      gameState.score = 0;
+      gameState.upgrades = { minigunCooling: 0, howitzerReload: 0, weaponDamage: 0, airSupportReload: 0 };
+      gameState.minigunHeat = 0;
+      gameState.minigunOverheated = false;
+      gameState.weaponFireTimer = 0;
+      gameState.howitzer105Timer = 0;
+      gameState.airSupportCooldown = 0;
+      gameState.activeWeapon = 0;
+      gameState.camera.x = WORLD_WIDTH / 2;
+      gameState.camera.y = 1320;
+      gameState.camera.targetX = WORLD_WIDTH / 2;
+      gameState.camera.targetY = 1320;
+      gameState.camera.zoom = 1.0;
+      gameState.camera.targetZoom = 1.0;
+
+      scorchMarks = [];
+      initFriendlies();
+
+      if (selectedMode === 'level') {
+        openInterLevelBriefing(1);
+      } else {
+        beginCombatWave(1);
+      }
+    }
+
+    function openInterLevelBriefing(levelNum) {
+      gameState.level = levelNum;
+      gameState.paused = true;
+      gameState.running = true;
+      gameState.isFiring = false;
+      fireButton.classList.remove('firing');
+      sound.updateEngineHumVolume(false);
+
+      const diff = DIFFICULTY_CONFIG[saveData.settings.difficulty] || DIFFICULTY_CONFIG.normal;
+      const enemyCount = Math.round((7 + levelNum * 4) * diff.spawnMult);
+
+      document.getElementById('briefingTitle').textContent = `LEVEL ${levelNum} BRİFİNGİ`;
+      document.getElementById('briefingTip').textContent = `İPUCU: ${TACTICAL_TIPS[(levelNum - 1) % TACTICAL_TIPS.length]}`;
+      document.getElementById('briefingEnemyCount').textContent = enemyCount;
+      document.getElementById('briefingPoints').textContent = gameState.score;
+      document.getElementById('briefingDifficulty').textContent = diff.label;
+
+      renderUpgradeShop();
+      document.getElementById('briefingModal').classList.remove('hidden');
+    }
+
+    function renderUpgradeShop() {
+      const grid = document.getElementById('upgradeGrid');
+      const items = [
+        {
+          key: 'minigunCooling',
+          title: `Minigun Soğutma (Sv.${gameState.upgrades.minigunCooling}/5)`,
+          desc: 'Namlu soğuma hızını +%22 artırır.',
+          cost: 350 + gameState.upgrades.minigunCooling * 250,
+          max: 5
+        },
+        {
+          key: 'howitzerReload',
+          title: `105mm Dolum Hızı (Sv.${gameState.upgrades.howitzerReload}/4)`,
+          desc: 'Obüs geri sayımını 2.5 sn kısaltır.',
+          cost: 450 + gameState.upgrades.howitzerReload * 300,
+          max: 4
+        },
+        {
+          key: 'weaponDamage',
+          title: `Silah Hasarı (Sv.${gameState.upgrades.weaponDamage}/5)`,
+          desc: 'Tüm silahların hasarını +%15 artırır.',
+          cost: 500 + gameState.upgrades.weaponDamage * 350,
+          max: 5
+        },
+        {
+          key: 'airSupportReload',
+          title: `Hava Desteği Süresi (Sv.${gameState.upgrades.airSupportReload}/4)`,
+          desc: 'Hava desteği beklemesini 5 sn kısaltır.',
+          cost: 400 + gameState.upgrades.airSupportReload * 300,
+          max: 4
+        }
+      ];
+
+      grid.innerHTML = '';
+      for (const item of items) {
+        const currentLvl = gameState.upgrades[item.key];
+        const isMax = currentLvl >= item.max;
+        const canAfford = gameState.score >= item.cost && !isMax;
+
+        const div = document.createElement('div');
+        div.className = 'upgrade-item';
+        div.innerHTML = `
+          <div>
+            <div class="upgrade-title">${item.title}</div>
+            <div class="upgrade-desc">${item.desc}</div>
+          </div>
+          <button class="upgrade-buy-btn" ${canAfford ? '' : 'disabled'}>
+            ${isMax ? 'MAKSİMUM SEVİYE' : `YÜKSELT (${item.cost} PUAN)`}
+          </button>
+        `;
+
+        const btn = div.querySelector('button');
+        btn.addEventListener('click', () => {
+          if (gameState.score >= item.cost && gameState.upgrades[item.key] < item.max) {
+            sound.init();
+            sound.playSwitch();
+            gameState.score -= item.cost;
+            gameState.upgrades[item.key]++;
+            document.getElementById('briefingPoints').textContent = gameState.score;
+            renderUpgradeShop();
+            updateHudUI();
+          }
+        });
+
+        grid.appendChild(div);
+      }
+    }
+
+    function beginCombatWave(levelNum) {
+      gameState.level = levelNum;
+      gameState.friendlyFireInCurrentLevel = false;
+      gameState.armorWarnedThisWave = false;
+      gameState.underAttackRadioCooldown = 3;
+      enemies = [];
+      projectiles = [];
+      explosions = [];
+      particles = [];
+      smokeParticles = [];
+      debrisPieces = [];
+      airSupportJets = [];
+      airSupportBombs = [];
+
+      const diff = DIFFICULTY_CONFIG[saveData.settings.difficulty] || DIFFICULTY_CONFIG.normal;
+      if (gameState.mode === 'level') {
+        gameState.enemiesToSpawn = Math.round((7 + levelNum * 4) * diff.spawnMult);
+      } else {
+        gameState.enemiesToSpawn = 999999;
+        gameState.endlessWaveTimer = 28;
+      }
+
+      gameState.spawnTimer = 0.6;
+      gameState.paused = false;
+      gameState.running = true;
+      sound.updateEngineHumVolume(true);
+
+      if (levelNum > saveData.maxLevel) {
+        saveData.maxLevel = levelNum;
+        persistSaveData();
+      }
+
+      triggerRadioMessage(
+        'KOMUTA MERKEZİ // AC-130',
+        `Dalga ${levelNum} başlıyor. Dost birlikleri koruyun!`,
+        false,
+        true
+      );
+
+      updateWeaponButtonsUI();
+      updateHudUI();
+    }
+
+    // =========================================================================
+    // 8. SİLAH DEĞİŞTİRME, ATEŞ VE HAVA DESTEĞİ YETENEĞİ
+    // =========================================================================
+    function switchWeapon(index) {
+      if (index < 0 || index >= WEAPONS.length) return;
+      if (gameState.activeWeapon === index) return;
+
+      gameState.activeWeapon = index;
+      gameState.weaponSwitchTimer = gameState.weaponSwitchDuration;
+      sound.playSwitch();
+      updateWeaponButtonsUI();
+    }
+
+    function triggerAirSupport() {
+      if (!gameState.running || gameState.paused) return;
+      if (gameState.airSupportCooldown > 0) return;
+
+      gameState.airSupportCooldown = getAirSupportMaxCooldown();
+      sound.playJetFlyby();
+
+      triggerRadioMessage(
+        'HAVA KONTROL // VIPER-1',
+        'Hava desteği geliyor, gözlerinizi açık tutun!',
+        false,
+        false
+      );
+
+      saveData.airSupportUses++;
+      persistSaveData();
+      if (saveData.airSupportUses >= 5) {
+        unlockAchievement('air_supremacy');
+      }
+
+      const aliveFriendlies = friendlies.filter((f) => f.alive);
+      let targetCenterX = WORLD_WIDTH / 2;
+      let targetCenterY = 1600;
+      if (aliveFriendlies.length > 0) {
+        targetCenterX = aliveFriendlies.reduce((sum, f) => sum + f.x, 0) / aliveFriendlies.length;
+        targetCenterY = aliveFriendlies.reduce((sum, f) => sum + f.y, 0) / aliveFriendlies.length;
+      }
+
+      for (let j = 0; j < 2; j++) {
+        airSupportJets.push({
+          x: targetCenterX - 950 - j * 160,
+          y: targetCenterY - 45 + j * 90,
+          vx: 1450,
+          vy: -40 + j * 25,
+          life: 1.5
+        });
+      }
+
+      for (let b = 0; b < 9; b++) {
+        const angle = (Math.PI * 2 * b) / 9 + (Math.random() - 0.5) * 0.4;
+        const dist = 65 + Math.random() * 195;
+        airSupportBombs.push({
+          x: targetCenterX + Math.cos(angle) * dist,
+          y: targetCenterY + Math.sin(angle) * dist,
+          delay: 0.38 + b * 0.13
+        });
+      }
+    }
+
+    function tryFireWeapon() {
+      if (!gameState.running || gameState.paused) return;
+      if (gameState.weaponSwitchTimer > 0) return;
+
+      const wIndex = gameState.activeWeapon;
+      const weapon = WEAPONS[wIndex];
+
+      if (wIndex === 0) {
+        if (gameState.minigunOverheated || gameState.weaponFireTimer > 0) return;
+        gameState.weaponFireTimer = weapon.fireInterval;
+        gameState.minigunHeat = Math.min(100, gameState.minigunHeat + weapon.heatPerShot);
+
+        if (gameState.minigunHeat >= 100) {
+          gameState.minigunHeat = 100;
+          gameState.minigunOverheated = true;
+          sound.playOverheat();
+        } else {
+          sound.play20mm();
+        }
+        executeShot(weapon, 5 / gameState.camera.zoom);
+      } else if (wIndex === 1) {
+        if (gameState.weaponFireTimer > 0) return;
+        gameState.weaponFireTimer = weapon.fireInterval;
+        sound.play40mm();
+        executeShot(weapon, 2.5 / gameState.camera.zoom);
+      } else if (wIndex === 2) {
+        if (gameState.howitzer105Timer > 0) return;
+        gameState.howitzer105Timer = getHowitzerMaxCooldown();
+        sound.play105mm();
+        executeShot(weapon, 0);
+      }
+    }
+
+    function executeShot(weapon, spread) {
+      const offsetX = (Math.random() - 0.5) * spread * 2;
+      const offsetY = (Math.random() - 0.5) * spread * 2;
+      // Crosshair her zaman ekran merkezindeki (camera.x, camera.y) koordinatına nişan alır
+      const impactX = gameState.camera.x + offsetX;
+      const impactY = gameState.camera.y + offsetY;
+
+      const shakePower = weapon.id === 2 ? 28 : weapon.id === 1 ? 8.5 : 2.6;
+      gameState.crosshairRecoil = Math.min(28, gameState.crosshairRecoil + weapon.recoil);
+      gameState.muzzleFlash = 1.0;
+      gameState.camera.shake = Math.min(32, Math.max(gameState.camera.shake, shakePower));
+
+      const startX = gameState.camera.x + (Math.random() > 0.5 ? 260 : -260) / gameState.camera.zoom;
+      const startY = gameState.camera.y + (canvas.height * 0.52) / gameState.camera.zoom;
+
+      projectiles.push({
+        x1: startX,
+        y1: startY,
+        x2: impactX,
+        y2: impactY,
+        life: 0.12,
+        maxLife: 0.12,
+        width: weapon.id === 2 ? 5 : weapon.id === 1 ? 3 : 1.8
+      });
+
+      const finalDamage = weapon.damage * getDamageMultiplier();
+      createExplosion(impactX, impactY, weapon.splashRadius, weapon.id);
+      applySplashDamage(impactX, impactY, weapon.splashRadius, finalDamage, weapon.id, false);
+    }
+
+    function createExplosion(x, y, radius, weaponId) {
+      explosions.push({
+        x,
+        y,
+        maxRadius: radius,
+        life: weaponId === 2 ? 0.65 : weaponId === 1 ? 0.35 : 0.2,
+        maxLife: weaponId === 2 ? 0.65 : weaponId === 1 ? 0.35 : 0.2,
+        isHeavy: weaponId === 2
+      });
+
+      if (weaponId >= 1) {
+        scorchMarks.push({
+          x,
+          y,
+          r: radius * 0.65,
+          alpha: weaponId === 2 ? 0.6 : 0.34,
+          isWreck: false
+        });
+        if (scorchMarks.length > 80) scorchMarks.shift();
+      }
+
+      const count = weaponId === 2 ? 32 : weaponId === 1 ? 15 : 7;
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (30 + Math.random() * 190) * (weaponId === 2 ? 1.5 : 1);
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: weaponId === 2 ? 3.5 : 2.2,
+          life: 0.25 + Math.random() * 0.45,
+          maxLife: 0.7
+        });
+      }
+    }
+
+    // Zırhlı araç hasar kıvılcımları ve kopan zırh parçaları
+    function spawnVehicleHitEffects(x, y, isDestroyed) {
+      const sparkCount = isDestroyed ? 24 : 9;
+      for (let i = 0; i < sparkCount; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 70 + Math.random() * (isDestroyed ? 240 : 140);
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: isDestroyed ? 3.2 : 2.0,
+          life: 0.25 + Math.random() * 0.35,
+          maxLife: 0.6
+        });
+      }
+
+      const debrisCount = isDestroyed ? 10 : 3;
+      for (let i = 0; i < debrisCount; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 35 + Math.random() * (isDestroyed ? 160 : 85);
+        debrisPieces.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          rot: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 10,
+          w: 4 + Math.random() * 6,
+          h: 2 + Math.random() * 4,
+          hot: isDestroyed || Math.random() > 0.4,
+          life: 1.4 + Math.random() * 1.2,
+          maxLife: 2.6
+        });
+      }
+    }
+
+    function applySplashDamage(x, y, radius, damage, weaponId, isAirSupport) {
+      let anyEnemyKilled = false;
+      let anyVehicleKilled = false;
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        const dist = Math.hypot(e.x - x, e.y - y);
+        if (dist <= radius + e.radius) {
+          const falloff = Math.max(0.5, 1 - dist / (radius + e.radius + 10));
+          e.hp -= damage * falloff;
+          e.hitFlash = 0.16;
+
+          const isVehicle = e.type === 'apc' || e.type === 'tank';
+          if (isVehicle) {
+            spawnVehicleHitEffects(e.x, e.y, e.hp <= 0);
+          }
+
+          if (e.hp <= 0) {
+            anyEnemyKilled = true;
+            if (isVehicle) anyVehicleKilled = true;
+
+            gameState.score += e.score;
+            if (gameState.score > saveData.highScore) {
+              saveData.highScore = gameState.score;
+            }
+
+            saveData.totalKills++;
+            if (weaponId === 2) {
+              saveData.howitzerKills++;
+            }
+
+            // Araç imha edildiğinde kalıcı yanık enkaz izi ve büyük patlama bırak
+            if (isVehicle) {
+              scorchMarks.push({
+                x: e.x,
+                y: e.y,
+                r: e.radius * 1.85,
+                alpha: 0.78,
+                isWreck: true,
+                wreckAngle: e.angle,
+                wreckType: e.type
+              });
+              if (scorchMarks.length > 80) scorchMarks.shift();
+              gameState.camera.shake = Math.min(32, Math.max(gameState.camera.shake, e.type === 'tank' ? 16 : 9));
+            }
+
+            createExplosion(e.x, e.y, e.radius * 2.5, e.type === 'tank' ? 2 : isVehicle ? 1 : 0);
+            enemies.splice(i, 1);
+          }
+        }
+      }
+
+      if (anyEnemyKilled) {
+        sound.playEnemyDeath(anyVehicleKilled);
+        persistSaveData();
+        if (saveData.totalKills >= 1) unlockAchievement('first_blood');
+        if (saveData.totalKills >= 100) unlockAchievement('sharpshooter');
+        if (saveData.howitzerKills >= 20) unlockAchievement('howitzer_master');
+      }
+
+      if (isAirSupport) return;
+
+      let hitFriendly = false;
+      for (const f of friendlies) {
+        if (!f.alive) continue;
+        const dist = Math.hypot(f.x - x, f.y - y);
+        if (dist <= radius + f.radius) {
+          hitFriendly = true;
+          gameState.friendlyFireInCurrentLevel = true;
+          f.hp -= Math.max(12, damage * 0.45);
+          f.hitFlash = 0.35;
+          if (f.hp <= 0) {
+            f.hp = 0;
+            f.alive = false;
+            createExplosion(f.x, f.y, 35, 0);
+          }
+        }
+      }
+
+      if (hitFriendly) {
+        gameState.score = Math.max(0, gameState.score - 250);
+        gameState.friendlyFireBannerTimer = 2.2;
+        sound.playFriendlyWarning();
+        triggerRadioMessage(
+          'KARA BİRLİĞİ // ACİL DURUM',
+          'Dost ateşi! Dost ateşi! Dikkatli olun!',
+          true,
+          true
+        );
+      }
+    }
+
+    // =========================================================================
+    // 9. KONTROLLER: JOYSTICK, PINCH-TO-ZOOM (2 PARMAK), TEKERLEK & KLAVYE
+    // =========================================================================
+    const joystickZone = document.getElementById('joystickZone');
+    const joystickKnob = document.getElementById('joystickKnob');
+    const fireButton = document.getElementById('fireButton');
+    let joystickTouchId = null;
+
+    // Pinch-to-zoom çoklu dokunuş durumu
+    const activeCanvasTouches = new Map();
+    let initialPinchDist = null;
+    let initialPinchZoom = 1.0;
+
+    function setTargetZoom(newZoom) {
+      gameState.camera.targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+    }
+
+    function adjustZoomBy(delta) {
+      setTargetZoom(gameState.camera.targetZoom + delta);
+    }
+
+    // Canvas üzerinde iki parmakla yakınlaştırma/uzaklaştırma (Pinch-to-Zoom)
+    canvas.addEventListener('touchstart', (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier !== joystickTouchId) {
+          activeCanvasTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+        }
+      }
+      if (activeCanvasTouches.size === 2) {
+        const pts = Array.from(activeCanvasTouches.values());
+        initialPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        initialPinchZoom = gameState.camera.targetZoom;
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('touchmove', (e) => {
+      let updated = false;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (activeCanvasTouches.has(t.identifier)) {
+          activeCanvasTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+          updated = true;
+        }
+      }
+      if (updated && activeCanvasTouches.size === 2 && initialPinchDist > 10) {
+        e.preventDefault();
+        const pts = Array.from(activeCanvasTouches.values());
+        const currentDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const scale = currentDist / initialPinchDist;
+        setTargetZoom(initialPinchZoom * scale);
+      }
+    }, { passive: false });
+
+    function cleanupCanvasTouches(e) {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        activeCanvasTouches.delete(e.changedTouches[i].identifier);
+      }
+      if (activeCanvasTouches.size < 2) {
+        initialPinchDist = null;
+      }
+    }
+
+    canvas.addEventListener('touchend', cleanupCanvasTouches);
+    canvas.addEventListener('touchcancel', cleanupCanvasTouches);
+
+    // Fare tekerleği ile Zoom
+    window.addEventListener('wheel', (e) => {
+      if (!gameState.running || gameState.paused) return;
+      e.preventDefault();
+      const zoomStep = e.deltaY < 0 ? 0.16 : -0.16;
+      adjustZoomBy(zoomStep);
+    }, { passive: false });
+
+    // HUD +/- Zoom butonları
+    document.getElementById('zoomInBtn').addEventListener('click', () => adjustZoomBy(0.25));
+    document.getElementById('zoomOutBtn').addEventListener('click', () => adjustZoomBy(-0.25));
+
+    // Sanal Joystick Kontrolleri
+    function updateJoystickVisual(dx, dy) {
+      const maxOffset = 38;
+      joystickKnob.style.transform = `translate(calc(-50% + ${dx * maxOffset}px), calc(-50% + ${dy * maxOffset}px))`;
+    }
+
+    function handleJoystickMove(clientX, clientY) {
+      const rect = joystickZone.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const maxRadius = rect.width / 2;
+
+      let rawDx = (clientX - centerX) / maxRadius;
+      let rawDy = (clientY - centerY) / maxRadius;
+      const dist = Math.hypot(rawDx, rawDy);
+
+      if (dist > 1) {
+        rawDx /= dist;
+        rawDy /= dist;
+      }
+
+      gameState.joystick.dx = rawDx;
+      gameState.joystick.dy = rawDy;
+      updateJoystickVisual(rawDx, rawDy);
+    }
+
+    function resetJoystick() {
+      joystickTouchId = null;
+      gameState.joystick.active = false;
+      gameState.joystick.dx = 0;
+      gameState.joystick.dy = 0;
+      updateJoystickVisual(0, 0);
+    }
+
+    joystickZone.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (joystickTouchId !== null) return;
+      const touch = e.changedTouches[0];
+      joystickTouchId = touch.identifier;
+      gameState.joystick.active = true;
+      handleJoystickMove(touch.clientX, touch.clientY);
+    }, { passive: false });
+
+    window.addEventListener('touchmove', (e) => {
+      if (joystickTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === joystickTouchId) {
+          handleJoystickMove(t.clientX, t.clientY);
+          break;
+        }
+      }
+    }, { passive: false });
+
+    window.addEventListener('touchend', (e) => {
+      if (joystickTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === joystickTouchId) {
+          resetJoystick();
+          break;
+        }
+      }
+    });
+
+    let mouseJoystickDown = false;
+    joystickZone.addEventListener('mousedown', (e) => {
+      mouseJoystickDown = true;
+      gameState.joystick.active = true;
+      handleJoystickMove(e.clientX, e.clientY);
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!mouseJoystickDown) return;
+      handleJoystickMove(e.clientX, e.clientY);
+    });
+    window.addEventListener('mouseup', () => {
+      if (mouseJoystickDown) {
+        mouseJoystickDown = false;
+        resetJoystick();
+      }
+    });
+
+    // Ateş Tuşu
+    fireButton.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      sound.init();
+      gameState.isFiring = true;
+      fireButton.classList.add('firing');
+    }, { passive: false });
+
+    fireButton.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      gameState.isFiring = false;
+      fireButton.classList.remove('firing');
+    });
+
+    fireButton.addEventListener('mousedown', () => {
+      sound.init();
+      gameState.isFiring = true;
+      fireButton.classList.add('firing');
+    });
+
+    window.addEventListener('mouseup', () => {
+      gameState.isFiring = false;
+      fireButton.classList.remove('firing');
+    });
+
+    // Hava Desteği Butonu
+    const airSupportBtn = document.getElementById('airSupportBtn');
+    const handleAirSupportClick = (e) => {
+      e.preventDefault();
+      sound.init();
+      triggerAirSupport();
+    };
+    airSupportBtn.addEventListener('touchstart', handleAirSupportClick, { passive: false });
+    airSupportBtn.addEventListener('click', handleAirSupportClick);
+
+    // Silah seçimi butonları
+    document.querySelectorAll('.weapon-btn').forEach((btn) => {
+      const selectHandler = (e) => {
+        e.preventDefault();
+        sound.init();
+        const idx = parseInt(btn.getAttribute('data-weapon'), 10);
+        switchWeapon(idx);
+      };
+      btn.addEventListener('touchstart', selectHandler, { passive: false });
+      btn.addEventListener('click', selectHandler);
+    });
+
+    // Klavye kontrolleri
+    window.addEventListener('keydown', (e) => {
+      gameState.keys[e.code] = true;
+
+      if (e.code === 'Escape') {
+        if (gameState.running && document.getElementById('settingsModal').classList.contains('hidden')) {
+          togglePause();
+        }
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        sound.init();
+        gameState.isFiring = true;
+        fireButton.classList.add('firing');
+      } else if (e.code === 'Digit1' || e.code === 'Numpad1') {
+        sound.init();
+        switchWeapon(0);
+      } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
+        sound.init();
+        switchWeapon(1);
+      } else if (e.code === 'Digit3' || e.code === 'Numpad3') {
+        sound.init();
+        switchWeapon(2);
+      } else if (e.code === 'KeyH') {
+        sound.init();
+        triggerAirSupport();
+      } else if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+        adjustZoomBy(0.22);
+      } else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+        adjustZoomBy(-0.22);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      gameState.keys[e.code] = false;
+      if (e.code === 'Space') {
+        gameState.isFiring = false;
+        fireButton.classList.remove('firing');
+      }
+    });
+
+    // Duraklatma (Pause) Sistemi
+    function togglePause() {
+      if (!gameState.running) return;
+      if (!document.getElementById('briefingModal').classList.contains('hidden')) return;
+      if (!document.getElementById('gameOverModal').classList.contains('hidden')) return;
+
+      gameState.paused = !gameState.paused;
+      gameState.isFiring = false;
+      fireButton.classList.remove('firing');
+      sound.updateEngineHumVolume(!gameState.paused);
+
+      const pauseModal = document.getElementById('pauseModal');
+      if (gameState.paused) {
+        pauseModal.classList.remove('hidden');
+      } else {
+        pauseModal.classList.add('hidden');
+      }
+    }
+
+    document.getElementById('pauseBtn').addEventListener('click', togglePause);
+    document.getElementById('resumeBtn').addEventListener('click', togglePause);
+
+    document.getElementById('returnMainMenuBtn').addEventListener('click', () => {
+      gameState.running = false;
+      gameState.paused = true;
+      sound.updateEngineHumVolume(false);
+      document.getElementById('pauseModal').classList.add('hidden');
+      showMainMenu();
+    });
+
+    // Ana Menü Mod Seçimi & Başlatma
+    let selectedMenuMode = 'level';
+    document.querySelectorAll('.mode-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        document.querySelectorAll('.mode-card').forEach((c) => c.classList.remove('selected'));
+        card.classList.add('selected');
+        selectedMenuMode = card.getAttribute('data-mode');
+      });
+    });
+
+    function showMainMenu() {
+      document.getElementById('menuHighScore').textContent = saveData.highScore;
+      document.getElementById('menuMaxLevel').textContent = saveData.maxLevel;
+      document.getElementById('menuTotalKills').textContent = saveData.totalKills;
+      document.getElementById('mainMenuModal').classList.remove('hidden');
+    }
+
+    document.getElementById('playGameBtn').addEventListener('click', () => {
+      sound.init();
+      document.getElementById('mainMenuModal').classList.add('hidden');
+      startNewSession(selectedMenuMode);
+    });
+
+    document.getElementById('startLevelFromBriefingBtn').addEventListener('click', () => {
+      sound.init();
+      document.getElementById('briefingModal').classList.add('hidden');
+      beginCombatWave(gameState.level);
+    });
+
+    document.getElementById('retryGameBtn').addEventListener('click', () => {
+      sound.init();
+      document.getElementById('gameOverModal').classList.add('hidden');
+      startNewSession(gameState.mode);
+    });
+
+    document.getElementById('gameOverMenuBtn').addEventListener('click', () => {
+      document.getElementById('gameOverModal').classList.add('hidden');
+      showMainMenu();
+    });
+
+    document.getElementById('openAchievementsBtn').addEventListener('click', () => {
+      renderAchievementsList();
+      document.getElementById('achievementsModal').classList.remove('hidden');
+    });
+    document.getElementById('closeAchievementsBtn').addEventListener('click', () => {
+      document.getElementById('achievementsModal').classList.add('hidden');
+    });
+
+    function syncSettingsUI() {
+      const soundBtn = document.getElementById('settingSoundToggle');
+      soundBtn.textContent = saveData.settings.soundEnabled ? 'AÇIK' : 'KAPALI';
+      soundBtn.classList.toggle('active', saveData.settings.soundEnabled);
+
+      const volPct = Math.round(saveData.settings.volume * 100);
+      document.getElementById('settingVolumeSlider').value = volPct;
+      document.getElementById('settingVolumeLabel').textContent = `%${volPct}`;
+
+      const sensVal = Math.round(saveData.settings.sensitivity * 100);
+      document.getElementById('settingSensSlider').value = sensVal;
+      document.getElementById('settingSensLabel').textContent = `${saveData.settings.sensitivity.toFixed(1)}x`;
+
+      document.querySelectorAll('.diff-btn[data-diff]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-diff') === saveData.settings.difficulty);
+      });
+    }
+
+    document.getElementById('openSettingsFromMenuBtn').addEventListener('click', () => {
+      syncSettingsUI();
+      document.getElementById('settingsModal').classList.remove('hidden');
+    });
+
+    document.getElementById('openSettingsFromPauseBtn').addEventListener('click', () => {
+      syncSettingsUI();
+      document.getElementById('settingsModal').classList.remove('hidden');
+    });
+
+    document.getElementById('closeSettingsBtn').addEventListener('click', () => {
+      persistSaveData();
+      sound.updateEngineHumVolume(gameState.running && !gameState.paused);
+      document.getElementById('settingsModal').classList.add('hidden');
+    });
+
+    document.getElementById('settingSoundToggle').addEventListener('click', () => {
+      sound.init();
+      saveData.settings.soundEnabled = !saveData.settings.soundEnabled;
+      syncSettingsUI();
+    });
+
+    document.getElementById('settingVolumeSlider').addEventListener('input', (e) => {
+      saveData.settings.volume = parseInt(e.target.value, 10) / 100;
+      document.getElementById('settingVolumeLabel').textContent = `%${e.target.value}`;
+    });
+
+    document.getElementById('settingSensSlider').addEventListener('input', (e) => {
+      saveData.settings.sensitivity = parseInt(e.target.value, 10) / 100;
+      document.getElementById('settingSensLabel').textContent = `${saveData.settings.sensitivity.toFixed(1)}x`;
+    });
+
+    document.querySelectorAll('.diff-btn[data-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        saveData.settings.difficulty = btn.getAttribute('data-diff');
+        syncSettingsUI();
+      });
+    });
+
+    // =========================================================================
+    // 10. OYUN GÜNCELLEME DÖNGÜSÜ (UPDATE)
+    // =========================================================================
+    function update(dt) {
+      if (gameState.toastTimer > 0) {
+        gameState.toastTimer = Math.max(0, gameState.toastTimer - dt);
+        if (gameState.toastTimer <= 0) {
+          document.getElementById('achievementToast').classList.remove('show');
+        }
+      }
+
+      if (gameState.radioTimer > 0) {
+        gameState.radioTimer = Math.max(0, gameState.radioTimer - dt);
+        if (gameState.radioTimer <= 0) {
+          document.getElementById('radioCommsBox').classList.remove('active');
+        }
+      }
+
+      if (!gameState.running || gameState.paused) return;
+
+      // Periyodik atmosferik telsiz mesajları
+      gameState.ambientRadioCooldown -= dt;
+      if (gameState.underAttackRadioCooldown > 0) {
+        gameState.underAttackRadioCooldown -= dt;
+      }
+      if (gameState.ambientRadioCooldown <= 0 && gameState.radioTimer <= 0) {
+        const item = AMBIENT_RADIO_MESSAGES[Math.floor(Math.random() * AMBIENT_RADIO_MESSAGES.length)];
+        triggerRadioMessage(item.sender, item.msg, false, true);
+        gameState.ambientRadioCooldown = 18 + Math.random() * 10;
+      }
+
+      // 1. Kamera & Yumuşak Zoom (Lerp)
+      let inputX = gameState.joystick.dx;
+      let inputY = gameState.joystick.dy;
+
+      if (gameState.keys['KeyA'] || gameState.keys['ArrowLeft']) inputX -= 1;
+      if (gameState.keys['KeyD'] || gameState.keys['ArrowRight']) inputX += 1;
+      if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) inputY -= 1;
+      if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) inputY += 1;
+
+      const inputMag = Math.hypot(inputX, inputY);
+      if (inputMag > 1) {
+        inputX /= inputMag;
+        inputY /= inputMag;
+      }
+
+      // Yakınlaştırıldığında kamera hareket hızı orantılı dengelenir
+      const camSpeed = (gameState.camera.baseSpeed * saveData.settings.sensitivity) / Math.sqrt(gameState.camera.zoom);
+      if (inputMag > 0.02) {
+        gameState.camera.targetX += inputX * camSpeed * dt;
+        gameState.camera.targetY += inputY * camSpeed * dt;
+      }
+
+      const margin = 120;
+      gameState.camera.targetX = Math.max(margin, Math.min(WORLD_WIDTH - margin, gameState.camera.targetX));
+      gameState.camera.targetY = Math.max(margin, Math.min(WORLD_HEIGHT - margin, gameState.camera.targetY));
+
+      const lerpFactor = 1 - Math.exp(-9.5 * dt);
+      gameState.camera.x += (gameState.camera.targetX - gameState.camera.x) * lerpFactor;
+      gameState.camera.y += (gameState.camera.targetY - gameState.camera.y) * lerpFactor;
+      gameState.camera.zoom += (gameState.camera.targetZoom - gameState.camera.zoom) * lerpFactor;
+
+      gameState.camera.shake = Math.max(0, gameState.camera.shake - 46 * dt);
+      gameState.crosshairRecoil = Math.max(0, gameState.crosshairRecoil - 65 * dt);
+      gameState.muzzleFlash = Math.max(0, gameState.muzzleFlash - 9 * dt);
+
+      // 2. Silah ve Hava Desteği bekleme süreleri
+      if (gameState.weaponSwitchTimer > 0) gameState.weaponSwitchTimer = Math.max(0, gameState.weaponSwitchTimer - dt);
+      if (gameState.weaponFireTimer > 0) gameState.weaponFireTimer = Math.max(0, gameState.weaponFireTimer - dt);
+      if (gameState.howitzer105Timer > 0) gameState.howitzer105Timer = Math.max(0, gameState.howitzer105Timer - dt);
+      if (gameState.airSupportCooldown > 0) gameState.airSupportCooldown = Math.max(0, gameState.airSupportCooldown - dt);
+
+      const isFiringMinigun =
+        gameState.isFiring &&
+        gameState.activeWeapon === 0 &&
+        !gameState.minigunOverheated &&
+        gameState.weaponSwitchTimer <= 0;
+
+      if (!isFiringMinigun && gameState.minigunHeat > 0) {
+        const baseRate = gameState.minigunOverheated ? WEAPONS[0].overheatCoolRate : WEAPONS[0].coolRate;
+        const rate = baseRate * getMinigunCoolingMultiplier();
+        gameState.minigunHeat = Math.max(0, gameState.minigunHeat - rate * dt);
+        if (gameState.minigunOverheated && gameState.minigunHeat <= 0) {
+          gameState.minigunOverheated = false;
+        }
+      }
+
+      if (gameState.isFiring) {
+        tryFireWeapon();
+      }
+
+      updateThermalHeatVignette();
+
+      // 3. Hava Desteği Jetleri ve Bombaları
+      for (let i = airSupportJets.length - 1; i >= 0; i--) {
+        const jet = airSupportJets[i];
+        jet.x += jet.vx * dt;
+        jet.y += jet.vy * dt;
+        jet.life -= dt;
+        if (jet.life <= 0) airSupportJets.splice(i, 1);
+      }
+
+      for (let i = airSupportBombs.length - 1; i >= 0; i--) {
+        const bomb = airSupportBombs[i];
+        bomb.delay -= dt;
+        if (bomb.delay <= 0) {
+          gameState.camera.shake = Math.min(30, Math.max(gameState.camera.shake, 18));
+          sound.play40mm();
+          createExplosion(bomb.x, bomb.y, 135, 2);
+          applySplashDamage(bomb.x, bomb.y, 135, 280 * getDamageMultiplier(), 99, true);
+          airSupportBombs.splice(i, 1);
+        }
+      }
+
+      // 4. Dost ateşi uyarı bandı
+      if (gameState.friendlyFireBannerTimer > 0) {
+        gameState.friendlyFireBannerTimer = Math.max(0, gameState.friendlyFireBannerTimer - dt);
+        const banner = document.getElementById('friendlyFireBanner');
+        banner.classList.toggle('active', gameState.friendlyFireBannerTimer > 0);
+      }
+
+      // 5. Düşman Spawn
+      const diff = DIFFICULTY_CONFIG[saveData.settings.difficulty] || DIFFICULTY_CONFIG.normal;
+      if (gameState.mode === 'endless') {
+        gameState.endlessWaveTimer -= dt;
+        if (gameState.endlessWaveTimer <= 0) {
+          gameState.level++;
+          gameState.endlessWaveTimer = 28;
+          if (gameState.level > saveData.maxLevel) {
+            saveData.maxLevel = gameState.level;
+            persistSaveData();
+          }
+        }
+      }
+
+      if (gameState.enemiesToSpawn > 0) {
+        gameState.spawnTimer -= dt;
+        if (gameState.spawnTimer <= 0) {
+          spawnEnemyForLevel(gameState.level);
+          if (gameState.mode === 'level') {
+            gameState.enemiesToSpawn--;
+          }
+          const baseInterval = Math.max(0.5, (1.85 - gameState.level * 0.11) / diff.spawnMult);
+          gameState.spawnTimer = baseInterval + Math.random() * 0.55;
+        }
+      }
+
+      // 6. Dost Birlik Animasyonları (Siper alma, düşmana yönelme ve karşı ateş)
+      for (const f of friendlies) {
+        if (!f.alive) continue;
+        f.animPhase += dt * (f.role === 'mg_team' ? 0.5 : 2.1);
+
+        if (f.role === 'infantry') {
+          f.x = f.homeX + Math.cos(f.animPhase) * 12;
+          f.y = f.homeY + Math.sin(f.animPhase * 0.85) * 9;
+        } else if (f.role === 'medic_stretcher') {
+          f.x = f.homeX + Math.sin(f.animPhase * 0.6) * 14;
+          f.y = f.homeY + Math.cos(f.animPhase * 0.6) * 5;
+        }
+
+        // En yakın düşmana doğru namlu çevir ve arada ateş efekti göster
+        if (enemies.length > 0) {
+          let closestE = enemies[0];
+          let bestD = Math.hypot(closestE.x - f.x, closestE.y - f.y);
+          for (let i = 1; i < enemies.length; i++) {
+            const d = Math.hypot(enemies[i].x - f.x, enemies[i].y - f.y);
+            if (d < bestD) {
+              bestD = d;
+              closestE = enemies[i];
+            }
+          }
+          f.facingAngle = Math.atan2(closestE.y - f.y, closestE.x - f.x);
+          if (bestD < 340 && f.role !== 'medic_stretcher' && Math.random() < dt * (f.role === 'mg_team' ? 5 : 2)) {
+            f.muzzleTimer = 0.07;
+          }
+        }
+
+        if (f.muzzleTimer > 0) f.muzzleTimer = Math.max(0, f.muzzleTimer - dt);
+        if (f.hitFlash > 0) f.hitFlash = Math.max(0, f.hitFlash - dt);
+      }
+
+      const aliveFriendlies = friendlies.filter((f) => f.alive);
+
+      // 7. Düşman Birlik & Zırhlı Araç Hareketi
+      for (const e of enemies) {
+        if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+        if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+        if (aliveFriendlies.length === 0) break;
+
+        let nearest = aliveFriendlies[0];
+        let minDist = Math.hypot(nearest.x - e.x, nearest.y - e.y);
+        for (let i = 1; i < aliveFriendlies.length; i++) {
+          const d = Math.hypot(aliveFriendlies[i].x - e.x, aliveFriendlies[i].y - e.y);
+          if (d < minDist) {
+            minDist = d;
+            nearest = aliveFriendlies[i];
+          }
+        }
+
+        const targetAngle = Math.atan2(nearest.y - e.y, nearest.x - e.x);
+        e.angle = targetAngle;
+        e.turretAngle = targetAngle + Math.sin(e.animPhase * 0.4) * 0.14;
+
+        const attackRange = e.radius + nearest.radius + (e.type === 'tank' ? 42 : e.type === 'apc' ? 28 : 14);
+        if (minDist > attackRange) {
+          e.x += Math.cos(targetAngle) * e.speed * dt;
+          e.y += Math.sin(targetAngle) * e.speed * dt;
+          e.animPhase += dt * (e.type === 'infantry' ? 9.5 : 5.0);
+        } else if (e.attackCooldown <= 0) {
+          e.attackCooldown = e.type === 'tank' ? 1.5 : 1.15;
+          nearest.hp -= e.damage;
+          nearest.hitFlash = 0.25;
+          createExplosion(nearest.x, nearest.y, e.type === 'tank' ? 28 : 18, 0);
+
+          // Dost birlikler baskı altındayken telsiz mesajı gönder
+          if (gameState.underAttackRadioCooldown <= 0 && gameState.radioTimer <= 0) {
+            gameState.underAttackRadioCooldown = 14;
+            triggerRadioMessage(
+              'KARA BİRLİĞİ // TELSİZ-1',
+              'Bize destek lazım, baskı altındayız!',
+              false,
+              true
+            );
+          }
+
+          if (nearest.hp <= 0) {
+            nearest.hp = 0;
+            nearest.alive = false;
+            createExplosion(nearest.x, nearest.y, 38, 0);
+          }
+        }
+
+        // Hasarlı zırhlı araçlardan sürekli duman yükselmesi
+        if ((e.type === 'apc' || e.type === 'tank') && e.hp < e.maxHp * 0.72) {
+          e.smokeTimer -= dt;
+          if (e.smokeTimer <= 0) {
+            e.smokeTimer = 0.12;
+            smokeParticles.push({
+              x: e.x - Math.cos(e.angle) * (e.radius * 0.5),
+              y: e.y - Math.sin(e.angle) * (e.radius * 0.5),
+              vx: (Math.random() - 0.5) * 18,
+              vy: -18 - Math.random() * 22,
+              r: 5 + Math.random() * 5,
+              life: 0.9 + Math.random() * 0.6,
+              maxLife: 1.5
+            });
+          }
+        }
+      }
+
+      // 8. Efekt & Parçacık Güncellemeleri
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        projectiles[i].life -= dt;
+        if (projectiles[i].life <= 0) projectiles.splice(i, 1);
+      }
+      for (let i = explosions.length - 1; i >= 0; i--) {
+        explosions[i].life -= dt;
+        if (explosions[i].life <= 0) explosions.splice(i, 1);
+      }
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.94;
+        p.vy *= 0.94;
+        p.life -= dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+      for (let i = smokeParticles.length - 1; i >= 0; i--) {
+        const s = smokeParticles[i];
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.r += 11 * dt;
+        s.life -= dt;
+        if (s.life <= 0) smokeParticles.splice(i, 1);
+      }
+      for (let i = debrisPieces.length - 1; i >= 0; i--) {
+        const d = debrisPieces[i];
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        d.vx *= 0.91;
+        d.vy *= 0.91;
+        d.rot += d.vRot * dt;
+        d.life -= dt;
+        if (d.life <= 0) debrisPieces.splice(i, 1);
+      }
+
+      // 9. Kazanma / Kaybetme Kontrolleri
+      const remainingFriendlies = friendlies.filter((f) => f.alive).length;
+      if (remainingFriendlies === 0) {
+        triggerGameOver();
+        return;
+      }
+
+      if (gameState.mode === 'level' && gameState.enemiesToSpawn === 0 && enemies.length === 0) {
+        // Yaralı/Sedye ekibi hayatta kaldıysa ekstra +300 bonus puan ver
+        const medicAlive = friendlies.some((f) => f.alive && f.role === 'medic_stretcher');
+        if (medicAlive) {
+          gameState.score += 300;
+          if (gameState.score > saveData.highScore) saveData.highScore = gameState.score;
+          persistSaveData();
+        }
+
+        triggerRadioMessage(
+          'KARA BİRLİĞİ // TİM-1',
+          medicAlive
+            ? 'Hedef bölgesi temiz, teşekkürler AC-130! (+300 Sıhhiye Bonusu)'
+            : 'Hedef bölgesi temiz, teşekkürler AC-130!',
+          false,
+          true
+        );
+
+        if (!gameState.friendlyFireInCurrentLevel) {
+          unlockAchievement('no_friendly_fire');
+        }
+        openInterLevelBriefing(gameState.level + 1);
+        return;
+      }
+
+      updateWeaponButtonsUI();
+      updateHudUI();
+    }
+
+    // =========================================================================
+    // 11. DİNAMİK TERMAL KÖŞE ISINMA PARLAMASI (VIGNETTE)
+    // =========================================================================
+    function updateThermalHeatVignette() {
+      const vignette = document.getElementById('heatVignette');
+      const heat = gameState.minigunHeat;
+
+      if (heat <= 3) {
+        vignette.style.opacity = '0';
+        return;
+      }
+
+      let r, g, b;
+      if (heat < 45) {
+        r = 235;
+        g = Math.round((heat / 45) * 90);
+        b = 25;
+      } else if (heat < 82) {
+        const t = (heat - 45) / 37;
+        r = 255;
+        g = Math.round(90 + t * 135);
+        b = Math.round(25 + t * 25);
+      } else {
+        const t = (heat - 82) / 18;
+        r = 255;
+        g = Math.round(225 + t * 30);
+        b = Math.round(50 + t * 205);
+      }
+
+      const intensity = Math.min(0.68, (heat / 100) * 0.65);
+      vignette.style.opacity = '1';
+      vignette.style.background = `radial-gradient(circle at center, transparent 48%, rgba(${r}, ${g}, ${b}, ${intensity * 0.45}) 76%, rgba(${r}, ${g}, ${b}, ${intensity}) 100%)`;
+    }
+
+    function triggerGameOver() {
+      gameState.running = false;
+      gameState.paused = true;
+      gameState.isFiring = false;
+      fireButton.classList.remove('firing');
+      sound.updateEngineHumVolume(false);
+
+      if (gameState.score > saveData.highScore) {
+        saveData.highScore = gameState.score;
+      }
+      persistSaveData();
+
+      document.getElementById('finalScoreVal').textContent = gameState.score;
+      document.getElementById('finalLevelVal').textContent = gameState.level;
+      document.getElementById('finalHighVal').textContent = saveData.highScore;
+      document.getElementById('gameOverModal').classList.remove('hidden');
+      updateHudUI();
+    }
+
+    // =========================================================================
+    // 12. HUD VE BUTON ARAYÜZÜ GÜNCELLEMELERİ
+    // =========================================================================
+    function updateWeaponButtonsUI() {
+      for (let i = 0; i < 3; i++) {
+        const btn = document.getElementById(`btnWep${i}`);
+        btn.classList.toggle('active', gameState.activeWeapon === i);
+      }
+
+      const bar0 = document.getElementById('barWep0');
+      const status0 = document.getElementById('statusWep0');
+      const btn0 = document.getElementById('btnWep0');
+      bar0.style.width = `${Math.round(gameState.minigunHeat)}%`;
+      if (gameState.minigunOverheated) {
+        bar0.classList.add('overheat');
+        btn0.classList.add('locked');
+        status0.textContent = `KİLİTLİ! %${Math.round(gameState.minigunHeat)}`;
+      } else {
+        bar0.classList.remove('overheat');
+        btn0.classList.remove('locked');
+        status0.textContent = `ISI: %${Math.round(gameState.minigunHeat)}`;
+      }
+
+      const bar1 = document.getElementById('barWep1');
+      const status1 = document.getElementById('statusWep1');
+      if (gameState.weaponFireTimer > 0 && gameState.activeWeapon === 1) {
+        const pct = Math.max(0, 100 - (gameState.weaponFireTimer / WEAPONS[1].fireInterval) * 100);
+        bar1.style.width = `${pct}%`;
+        status1.textContent = 'DOLUYOR...';
+      } else {
+        bar1.style.width = '100%';
+        status1.textContent = 'HAZIR';
+      }
+
+      const bar2 = document.getElementById('barWep2');
+      const status2 = document.getElementById('statusWep2');
+      const btn2 = document.getElementById('btnWep2');
+      const max105 = getHowitzerMaxCooldown();
+      if (gameState.howitzer105Timer > 0) {
+        const pct = Math.max(0, 100 - (gameState.howitzer105Timer / max105) * 100);
+        bar2.style.width = `${pct}%`;
+        btn2.classList.add('locked');
+        status2.textContent = `DOLUM: ${gameState.howitzer105Timer.toFixed(1)}s`;
+      } else {
+        bar2.style.width = '100%';
+        btn2.classList.remove('locked');
+        status2.textContent = `HAZIR (${max105.toFixed(0)}s)`;
+      }
+
+      const airBtn = document.getElementById('airSupportBtn');
+      const airStatus = document.getElementById('airSupportStatus');
+      const airBar = document.getElementById('airSupportBar');
+      const maxAir = getAirSupportMaxCooldown();
+
+      if (gameState.airSupportCooldown > 0) {
+        airBtn.classList.remove('ready');
+        airBtn.classList.add('cooldown');
+        const pct = Math.max(0, 100 - (gameState.airSupportCooldown / maxAir) * 100);
+        airBar.style.width = `${pct}%`;
+        airStatus.textContent = `DOLUM: ${gameState.airSupportCooldown.toFixed(1)}s`;
+      } else {
+        airBtn.classList.add('ready');
+        airBtn.classList.remove('cooldown');
+        airBar.style.width = '100%';
+        airStatus.textContent = `HAZIR (${maxAir}s)`;
+      }
+    }
+
+    function updateHudUI() {
+      const aliveCount = friendlies.filter((f) => f.alive).length;
+      document.getElementById('hudModeLabel').textContent = gameState.mode === 'level' ? 'LEVEL MODU' : 'SONSUZ MOD';
+      document.getElementById('hudLevel').textContent = `LEVEL ${gameState.level}`;
+
+      if (gameState.mode === 'level') {
+        const totalRemaining = gameState.enemiesToSpawn + enemies.length;
+        document.getElementById('hudEnemies').textContent = `KALAN DÜŞMAN: ${totalRemaining}`;
+      } else {
+        document.getElementById('hudEnemies').textContent = `AKTİF DÜŞMAN: ${enemies.length}`;
+      }
+
+      document.getElementById('hudFriendlies').textContent = `DOST BİRİM: ${aliveCount} / ${friendlies.length}`;
+      document.getElementById('hudScore').textContent = `SKOR: ${gameState.score}`;
+      document.getElementById('hudZoom').textContent = `ZOOM: ${gameState.camera.zoom.toFixed(1)}x`;
+      document.getElementById('hudCoords').textContent = `X:${Math.round(gameState.camera.x)} Y:${Math.round(gameState.camera.y)}`;
+    }
+
+    // =========================================================================
+    // 13. TERMAL KAMERA & ASKERİ SİLUET ÇİZİM MOTORU (RENDER)
+    // =========================================================================
+    function render() {
+      const w = canvas.width;
+      const h = canvas.height;
+      const zoom = gameState.camera.zoom;
+
+      ctx.fillStyle = '#0c0c0c';
+      ctx.fillRect(0, 0, w, h);
+
+      const shakeX = (Math.random() - 0.5) * gameState.camera.shake;
+      const shakeY = (Math.random() - 0.5) * gameState.camera.shake;
+
+      // Kamera dönüşümü: Ekran merkezi crosshair'e sabitlenir, zoom orantılı ölçeklenir
+      ctx.save();
+      ctx.translate(w / 2 + shakeX, h / 2 + shakeY);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-gameState.camera.x, -gameState.camera.y);
+
+      drawThermalTerrain();
+
+      // Zemindeki kraterler ve imha edilmiş araç enkazları
+      for (const s of scorchMarks) {
+        const grad = ctx.createRadialGradient(s.x, s.y, 2, s.x, s.y, s.r);
+        grad.addColorStop(0, `rgba(180, 180, 180, ${s.alpha * 0.75})`);
+        grad.addColorStop(0.5, `rgba(60, 60, 60, ${s.alpha * 0.5})`);
+        grad.addColorStop(1, 'rgba(12, 12, 12, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (s.isWreck) {
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.wreckAngle || 0);
+          ctx.fillStyle = '#070707';
+          ctx.strokeStyle = 'rgba(200, 200, 200, 0.35)';
+          ctx.lineWidth = 1.5;
+          const rw = s.wreckType === 'tank' ? 36 : 26;
+          const rh = s.wreckType === 'tank' ? 22 : 16;
+          ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
+          ctx.strokeRect(-rw / 2, -rh / 2, rw, rh);
+          ctx.restore();
+        }
+      }
+
+      drawFriendlyBasePerimeter();
+      drawFriendlies();
+      drawEnemies();
+
+      // Kopan enkaz parçaları
+      for (const d of debrisPieces) {
+        const alpha = Math.min(1, d.life / d.maxLife);
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(d.rot);
+        ctx.fillStyle = d.hot ? `rgba(255, 255, 255, ${alpha})` : `rgba(80, 80, 80, ${alpha})`;
+        ctx.fillRect(-d.w / 2, -d.h / 2, d.w, d.h);
+        ctx.restore();
+      }
+
+      // Hasarlı araç dumanları
+      for (const sm of smokeParticles) {
+        const alpha = (sm.life / sm.maxLife) * 0.48;
+        ctx.fillStyle = `rgba(95, 95, 95, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Mermi izleri
+      for (const p of projectiles) {
+        const alpha = p.life / p.maxLife;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+        ctx.lineWidth = p.width / zoom;
+        ctx.beginPath();
+        ctx.moveTo(p.x1, p.y1);
+        ctx.lineTo(p.x2, p.y2);
+        ctx.stroke();
+      }
+
+      // Patlamalar
+      for (const ex of explosions) {
+        const progress = 1 - ex.life / ex.maxLife;
+        const currentR = ex.maxRadius * (0.25 + progress * 0.75);
+        const alpha = 1 - progress;
+
+        const grad = ctx.createRadialGradient(ex.x, ex.y, 1, ex.x, ex.y, currentR);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+        grad.addColorStop(0.55, `rgba(220, 220, 220, ${alpha * 0.65})`);
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(ex.x, ex.y, currentR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.85})`;
+        ctx.lineWidth = (ex.isHeavy ? 3.5 : 2) / zoom;
+        ctx.beginPath();
+        ctx.arc(ex.x, ex.y, currentR * 1.1, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Kıvılcım ve şarapnel parçacıkları
+      for (const pt of particles) {
+        const alpha = Math.max(0, pt.life / pt.maxLife);
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+        ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+      }
+
+      drawAirSupportJets();
+
+      ctx.restore();
+
+      // Ekran merkezindeki sabit Crosshair (Zoom'dan etkilenmez, daima ekran tam ortasındadır)
+      drawCenterCrosshair(w, h);
+    }
+
+    function drawAirSupportJets() {
+      for (const jet of airSupportJets) {
+        ctx.save();
+        ctx.translate(jet.x, jet.y);
+        const angle = Math.atan2(jet.vy, jet.vx);
+        ctx.rotate(angle);
+
+        const exhaustGrad = ctx.createLinearGradient(-150, 0, -25, 0);
+        exhaustGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        exhaustGrad.addColorStop(1, 'rgba(255, 255, 255, 0.95)');
+        ctx.fillStyle = exhaustGrad;
+        ctx.fillRect(-150, -4, 125, 8);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(42, 0);
+        ctx.lineTo(-22, -32);
+        ctx.lineTo(-14, -8);
+        ctx.lineTo(-34, -14);
+        ctx.lineTo(-28, 0);
+        ctx.lineTo(-34, 14);
+        ctx.lineTo(-14, 8);
+        ctx.lineTo(-22, 32);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+    }
+
+    function drawThermalTerrain() {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
+      ctx.lineWidth = 1;
+      const gridStep = 160;
+      for (let x = 0; x <= WORLD_WIDTH; x += gridStep) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, WORLD_HEIGHT);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= WORLD_HEIGHT; y += gridStep) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(WORLD_WIDTH, y);
+        ctx.stroke();
+      }
+
+      ctx.lineCap = 'round';
+      for (const r of terrain.roads) {
+        ctx.strokeStyle = '#1d1d1d';
+        ctx.lineWidth = r.width;
+        ctx.beginPath();
+        ctx.moveTo(r.x1, r.y1);
+        ctx.lineTo(r.x2, r.y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#2d2d2d';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([18, 18]);
+        ctx.beginPath();
+        ctx.moveTo(r.x1, r.y1);
+        ctx.lineTo(r.x2, r.y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      for (const b of terrain.buildings) {
+        ctx.fillStyle = '#171717';
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = '#333333';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
+      }
+
+      for (const t of terrain.trees) {
+        ctx.fillStyle = '#141414';
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#242424';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    function drawFriendlyBasePerimeter() {
+      const cx = WORLD_WIDTH / 2;
+      const cy = 1600;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 195, 138, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.font = '11px Courier New';
+      ctx.textAlign = 'center';
+      ctx.fillText('DOST SAVUNMA HATTI // KORUMA BÖLGESİ', cx, cy + 155);
+    }
+
+    // Dost Birlikler: Piyade, Makineli Tüfek Ekibi ve Yaralı/Sedye Siluetleri
+    function drawFriendlies() {
+      for (const f of friendlies) {
+        if (!f.alive) continue;
+
+        // Sıcak vücut ısısı halesi
+        const glow = ctx.createRadialGradient(f.x, f.y, 2, f.x, f.y, 26);
+        glow.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+        glow.addColorStop(0.5, 'rgba(255, 255, 255, 0.25)');
+        glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, 26, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(f.x, f.y);
+
+        if (f.role === 'infantry') {
+          ctx.rotate(f.facingAngle);
+          const legSwing = Math.sin(f.animPhase * 2) * 3;
+          // Bacaklar
+          ctx.strokeStyle = '#e5e5e5';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(-2, -3);
+          ctx.lineTo(-2 - legSwing, -6);
+          ctx.moveTo(-2, 3);
+          ctx.lineTo(-2 + legSwing, 6);
+          ctx.stroke();
+
+          // Gövde (sıcak beyaz) & Kask (soğuk gri)
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 5.5, 4.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#8a8a8a';
+          ctx.beginPath();
+          ctx.arc(1.5, 0, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Tüfek namlusu
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(2, 2);
+          ctx.lineTo(13, 1.5);
+          ctx.stroke();
+
+          // Ateş etme namlu alevi
+          if (f.muzzleTimer > 0) {
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(15, 1.5, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (f.role === 'mg_team') {
+          // Kum torbası siperi (soğuk koyu gri yay)
+          ctx.rotate(f.facingAngle);
+          ctx.strokeStyle = '#4a4a4a';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(4, 0, 13, -0.9, 0.9);
+          ctx.stroke();
+
+          // Nişancı & Yardımcı asker silueti
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.ellipse(-4, -3, 6.5, 3.5, 0, 0, Math.PI * 2);
+          ctx.ellipse(-3, 5, 5.5, 3.2, 0.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Üçayaklı ağır makineli tüfek
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(0, -2);
+          ctx.lineTo(16, -2);
+          ctx.stroke();
+
+          if (f.muzzleTimer > 0) {
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.moveTo(16, -2);
+            ctx.lineTo(25, -6);
+            ctx.lineTo(25, 2);
+            ctx.closePath();
+            ctx.fill();
+          }
+        } else if (f.role === 'medic_stretcher') {
+          // Sedye ve iki sıhhiyeci silueti
+          const step = Math.sin(f.animPhase * 2) * 2;
+          ctx.fillStyle = '#d0d0d0';
+          ctx.fillRect(-10, -4, 20, 8);
+          // Sedyedeki yaralı (parlak beyaz)
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-7, -2.5, 14, 5);
+          // Ön ve arka sıhhiyeciler
+          ctx.beginPath();
+          ctx.arc(-13 + step, 0, 3.8, 0, Math.PI * 2);
+          ctx.arc(13 - step, 0, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+
+        // Dost tanımlayıcı IFF elmas işareti
+        ctx.strokeStyle = f.hitFlash > 0 ? '#ff4444' : 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y - 19);
+        ctx.lineTo(f.x + 16, f.y);
+        ctx.lineTo(f.x, f.y + 19);
+        ctx.lineTo(f.x - 16, f.y);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Can barı
+        const hpRatio = f.hp / f.maxHp;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.fillRect(f.x - 14, f.y + 22, 28, 3.5);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(f.x - 14, f.y + 22, 28 * hpRatio, 3.5);
+      }
+    }
+
+    // Düşman Birlikleri: Piyade, Zırhlı Personel Taşıyıcı (APC) ve Ağır Muharebe Tankı
+    function drawEnemies() {
+      for (const e of enemies) {
+        const isFlashing = e.hitFlash > 0 && Math.floor(e.hitFlash * 40) % 2 === 0;
+
+        ctx.save();
+        ctx.translate(e.x, e.y);
+
+        if (e.type === 'infantry') {
+          // Koşan düşman piyade silueti (Sıcak beyaz vücut, soğuk tüfek)
+          const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, 18);
+          glow.addColorStop(0, 'rgba(255, 255, 255, 0.9)');
+          glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(0, 0, 18, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.rotate(e.angle);
+          const stride = Math.sin(e.animPhase) * 4.5;
+
+          // Koşan bacaklar
+          ctx.strokeStyle = isFlashing ? '#666' : '#ffffff';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(-1, -2.5);
+          ctx.lineTo(-1 + stride, -5);
+          ctx.moveTo(-1, 2.5);
+          ctx.lineTo(-1 - stride, 5);
+          ctx.stroke();
+
+          // Gövde ve kafa
+          ctx.fillStyle = isFlashing ? '#555555' : '#ffffff';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 5, 3.8, 0, 0, Math.PI * 2);
+          ctx.arc(4, 0, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Tüfek
+          ctx.strokeStyle = '#b0b0b0';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(1, 3);
+          ctx.lineTo(11, 2);
+          ctx.stroke();
+        } else if (e.type === 'apc') {
+          // ZIRHLI PERSONEL TAŞIYICI (APC): Soğuk koyu zırh + sıcak motor + tekerlekler + taret
+          ctx.rotate(e.angle);
+          const wheelOffset = Math.sin(e.animPhase) * 2;
+
+          // 6x6 Tekerlekler
+          ctx.fillStyle = '#222222';
+          for (let wx = -12; wx <= 12; wx += 12) {
+            ctx.fillRect(wx - 3 + wheelOffset * 0.4, -13, 6, 3);
+            ctx.fillRect(wx - 3 - wheelOffset * 0.4, 10, 6, 3);
+          }
+
+          // Soğuk zırh gövdesi
+          ctx.fillStyle = isFlashing ? '#888888' : '#2b2b2b';
+          ctx.strokeStyle = '#9e9e9e';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(19, -7);
+          ctx.lineTo(19, 7);
+          ctx.lineTo(12, 11);
+          ctx.lineTo(-17, 11);
+          ctx.lineTo(-17, -11);
+          ctx.lineTo(12, -11);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Ön-sağ sıcak motor ızgarası ve arka sıcak egzoz parlaması (FLIR White-Hot)
+          const engineGlow = ctx.createRadialGradient(7, -4, 1, 7, -4, 12);
+          engineGlow.addColorStop(0, 'rgba(255, 255, 255, 1)');
+          engineGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = engineGlow;
+          ctx.beginPath();
+          ctx.arc(7, -4, 12, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(4, -7, 7, 5);
+          ctx.fillRect(-19, -6, 3, 4);
+
+          // Dönen taret ve makineli tüfek namlusu
+          ctx.save();
+          ctx.rotate(e.turretAngle - e.angle);
+          ctx.fillStyle = '#484848';
+          ctx.strokeStyle = '#d0d0d0';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(-2, 0, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(3, 0);
+          ctx.lineTo(16, 0);
+          ctx.stroke();
+          ctx.restore();
+        } else if (e.type === 'tank') {
+          // AĞIR MUHAREBE TANKI: Geniş gövde, animasyonlu paletler, uzun top namlusu, sıcak motor
+          ctx.rotate(e.angle);
+          const trackShift = (e.animPhase * 4) % 8;
+
+          // Çift palet ve palet dişlisi animasyonu
+          ctx.fillStyle = '#181818';
+          ctx.fillRect(-24, -18, 48, 6);
+          ctx.fillRect(-24, 12, 48, 6);
+
+          ctx.strokeStyle = '#686868';
+          ctx.lineWidth = 1.5;
+          for (let tx = -22 + trackShift; tx < 22; tx += 8) {
+            ctx.beginPath();
+            ctx.moveTo(tx, -18);
+            ctx.lineTo(tx, -12);
+            ctx.moveTo(tx, 12);
+            ctx.lineTo(tx, 18);
+            ctx.stroke();
+          }
+
+          // Ana soğuk zırh gövdesi
+          ctx.fillStyle = isFlashing ? '#999999' : '#242424';
+          ctx.strokeStyle = '#b5b5b5';
+          ctx.lineWidth = 1.8;
+          ctx.fillRect(-22, -13, 44, 26);
+          ctx.strokeRect(-22, -13, 44, 26);
+
+          // Arka kısımda çok parlak beyaz parlayan dev tank motor bloğu
+          const tankEngineGlow = ctx.createRadialGradient(-14, 0, 2, -14, 0, 18);
+          tankEngineGlow.addColorStop(0, 'rgba(255, 255, 255, 1)');
+          tankEngineGlow.addColorStop(0.6, 'rgba(255, 255, 255, 0.55)');
+          tankEngineGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = tankEngineGlow;
+          ctx.beginPath();
+          ctx.arc(-14, 0, 18, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-20, -8, 10, 16);
+
+          // Döner tank kulesi ve uzun top namlusu
+          ctx.save();
+          ctx.rotate(e.turretAngle - e.angle);
+          ctx.fillStyle = '#3a3a3a';
+          ctx.strokeStyle = '#e0e0e0';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(-9, -9, 20, 18, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          // Uzun top namlusu (sıcak namlu ucu beyaz)
+          ctx.strokeStyle = '#d8d8d8';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(10, 0);
+          ctx.lineTo(34, 0);
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(30, -2.5, 5, 5);
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Hasar almış düşmanın can barı
+        if (e.hp < e.maxHp) {
+          const bw = Math.max(24, e.radius * 1.8);
+          const ratio = Math.max(0, e.hp / e.maxHp);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+          ctx.fillRect(e.x - bw / 2, e.y - e.radius - 12, bw, 3.8);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(e.x - bw / 2, e.y - e.radius - 12, bw * ratio, 3.8);
+        }
+      }
+    }
+
+    function drawCenterCrosshair(w, h) {
+      const cx = w / 2;
+      const cy = h / 2;
+      const recoil = gameState.crosshairRecoil;
+      const weapon = WEAPONS[gameState.activeWeapon];
+      const zoom = gameState.camera.zoom;
+
+      ctx.save();
+
+      if (gameState.muzzleFlash > 0.05) {
+        ctx.strokeStyle = `rgba(255, 255, 255, ${gameState.muzzleFlash * 0.75})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 14 + recoil * 1.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Patlama etki alanı halkası zoom seviyesiyle orantılı ölçeklenir
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, weapon.splashRadius * zoom, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const gap = 10 + recoil;
+      const len = 22;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+
+      ctx.beginPath();
+      ctx.moveTo(cx - gap - len, cy);
+      ctx.lineTo(cx - gap, cy);
+      ctx.moveTo(cx + gap, cy);
+      ctx.lineTo(cx + gap + len, cy);
+      ctx.moveTo(cx, cy - gap - len);
+      ctx.lineTo(cx, cy - gap);
+      ctx.moveTo(cx, cy + gap);
+      ctx.lineTo(cx, cy + gap + len);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - 2, cy - 2, 4, 4);
+
+      const bSize = 68;
+      const bLen = 16;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - bSize, cy - bSize + bLen);
+      ctx.lineTo(cx - bSize, cy - bSize);
+      ctx.lineTo(cx - bSize + bLen, cy - bSize);
+      ctx.moveTo(cx + bSize - bLen, cy - bSize);
+      ctx.lineTo(cx + bSize, cy - bSize);
+      ctx.lineTo(cx + bSize, cy - bSize + bLen);
+      ctx.moveTo(cx - bSize, cy + bSize - bLen);
+      ctx.lineTo(cx - bSize, cy + bSize);
+      ctx.lineTo(cx - bSize + bLen, cy + bSize);
+      ctx.moveTo(cx + bSize - bLen, cy + bSize);
+      ctx.lineTo(cx + bSize, cy + bSize);
+      ctx.lineTo(cx + bSize, cy + bSize - bLen);
+      ctx.stroke();
+
+      if (gameState.weaponSwitchTimer > 0) {
+        const pct = 1 - gameState.weaponSwitchTimer / gameState.weaponSwitchDuration;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillRect(cx - 45, cy + 44, 90, 6);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(cx - 45, cy + 44, 90 * pct, 6);
+
+        ctx.font = '11px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText('SİLAH DEĞİŞİYOR...', cx, cy + 62);
+      }
+
+      if (gameState.activeWeapon === 2 && gameState.howitzer105Timer > 0) {
+        const max105 = getHowitzerMaxCooldown();
+        const ratio = 1 - gameState.howitzer105Timer / max105;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 12px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText(`105mm: ${gameState.howitzer105Timer.toFixed(1)}s`, cx, cy - 44);
+      }
+
+      if (gameState.activeWeapon === 0 && gameState.minigunOverheated) {
+        ctx.fillStyle = '#ff4444';
+        ctx.font = 'bold 12px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText('AŞIRI ISINMA - SOĞUYOR', cx, cy - 44);
+      }
+
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // 14. ANA OYUN DÖNGÜSÜ VE BAŞLATMA
+    // =========================================================================
+    let lastTimestamp = 0;
+
+    function gameLoop(timestamp) {
+      if (!lastTimestamp) lastTimestamp = timestamp;
+      const dt = Math.min(0.05, (timestamp - lastTimestamp) / 1000);
+      lastTimestamp = timestamp;
+
+      update(dt);
+      render();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    generateTerrain();
+    initFriendlies();
+    syncSettingsUI();
+    renderAchievementsList();
+    showMainMenu();
+    requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
